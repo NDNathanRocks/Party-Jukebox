@@ -88,3 +88,20 @@ toggle). The agent now reads the queue after each song change or hand-off and se
 (`video_pairs`), which prefers them over its own search, and the TV maps the song position through the map.
 Search stays as the fallback for songs without a pair. Anonymous ytmusicapi calls don't return these pairs,
 which is why it has to come from Pear.
+
+## Song timing: the agent's own clock, smoothed on the TV, plus host nudges (added Dec 13)
+Measured against real Pear 3.12.1: it sends **no** POSITION_CHANGED during playback (its progress-bar
+watcher no longer sees YouTube Music's updates) and `GET /song` / PLAYER_INFO can carry stale positions
+and even a stale song. The video ran ahead and the lyrics fell behind after a stale re-send.
+- The agent now times each song from VIDEO_CHANGED on its own clock and only lets Pear's whole-second
+  positions (play/pause, or position events if a future Pear sends them) move it when they disagree by more
+  than 1.5 s, i.e. a real seek or stall. Re-sent PLAYER_INFO for the song already playing is ignored.
+- The TV eases small corrections in (at most 15% speed) instead of jumping, and the video nudges at about ±10%
+  playback speed instead of 0.75×/1.25×.
+- Host *Lyrics timing* / *Video timing* (±5 s, 0.25 s steps) cover delays software cannot see: audio buffering
+  at song start and speaker latency (Bluetooth, soundbars).
+- Lyrics: YouTube Music's own line-timed lyrics (Musixmatch, timed to the exact recording Pear plays) first,
+  LRCLIB as fallback.
+- Not done: reading the exact position from Pear's player through Chromium's local debugging port
+  (`--remote-debugging-port`). It would be millisecond-accurate but needs Pear started with that switch, which
+  opens a local control port into the signed-in YouTube Music session; left for the host to decide.

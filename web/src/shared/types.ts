@@ -79,6 +79,8 @@ export interface PartyState {
     adds_paused: boolean;
     tv_mode: "video_lyrics" | "lyrics" | "video" | "info";
     lyrics_size: "s" | "m" | "l" | "xl";
+    lyrics_offset: number;
+    video_offset: number;
   };
   active_guests: number;
   fallback: { show: boolean; url: string };

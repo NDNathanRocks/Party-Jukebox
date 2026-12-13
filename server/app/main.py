@@ -122,7 +122,7 @@ class Party:
         if lyrics is None and cfg.lyrics == "lrclib":
             from .lyrics.lrclib import LyricsService
 
-            lyrics = LyricsService()
+            lyrics = LyricsService(ytm=catalog if hasattr(catalog, "get_timed_lyrics") else None)
         self.hub = Hub(self.render)
         self.conductor = Conductor(self.engine, self.link, self.resolver, lyrics or None, self.hub.notify,
                                    emit=self.hub.send, preload_seconds=cfg.preload_seconds, clock=clock)

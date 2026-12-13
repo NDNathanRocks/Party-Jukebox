@@ -72,13 +72,48 @@ export default function Tv() {
   offsetRef.current = live.offset;
   const npRef = useRef(np);
   npRef.current = np;
-  const getPos = useCallback(() => {
+  const rawPos = useCallback(() => {
     const n = npRef.current;
     if (!n) return 0;
     const p = pos.current && pos.current.video_id === n.video_id && pos.current.position_at >= n.position_at ? pos.current : n;
     return estPosition(p, offsetRef.current);
   }, []);
   const playing = !!(np && (pos.current?.video_id === np.video_id ? pos.current.is_playing : np.is_playing));
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+
+  // A smooth song clock: small corrections (network jitter, re-sent positions) are eased in at
+  // up to 15% speed instead of making the lyrics and video jump; real jumps (seek, new song) snap.
+  const smooth = useRef({ vid: null as string | null, base: 0, at: 0 });
+  const getPos = useCallback(() => {
+    const raw = rawPos();
+    const now = performance.now() / 1000;
+    const s = smooth.current;
+    const vid = npRef.current?.video_id ?? null;
+    if (s.vid !== vid) {
+      s.vid = vid;
+      s.base = raw;
+      s.at = now;
+      return raw;
+    }
+    const dt = Math.max(0, now - s.at);
+    const pred = s.base + (playingRef.current ? dt : 0);
+    const err = raw - pred;
+    const out = Math.abs(err) > 1.0 || !playingRef.current ? raw : pred + Math.max(-0.15 * dt, Math.min(0.15 * dt, err));
+    s.base = out;
+    s.at = now;
+    return out;
+  }, [rawPos]);
+
+  // Host fine-tuning (positive = show later)
+  const lyricsOffset = st?.rules.lyrics_offset ?? 0;
+  const videoOffset = st?.rules.video_offset ?? 0;
+  const lyrOffRef = useRef(lyricsOffset);
+  lyrOffRef.current = lyricsOffset;
+  const vidOffRef = useRef(videoOffset);
+  vidOffRef.current = videoOffset;
+  const getLyricsPos = useCallback(() => getPos() - lyrOffRef.current, [getPos]);
+  const getVideoPos = useCallback(() => getPos() - vidOffRef.current, [getPos]);
 
   const mode = st?.rules.tv_mode ?? "video_lyrics";
   const size = st?.rules.lyrics_size ?? "m";
@@ -95,7 +130,7 @@ export default function Tv() {
     <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}`} onDoubleClick={enterFullscreen}>
       {/* background: ambient art, then the synced music video on top */}
       <div className="tv-ambient" style={{ backgroundImage: np?.thumbnail ? `url(${np.thumbnail})` : undefined }} aria-hidden />
-      <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getPos} playing={playing} enabled={showVideo} onShowing={setVideoOn} />
+      <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getVideoPos} playing={playing} enabled={showVideo} onShowing={setVideoOn} />
       <div className="tv-scrim" aria-hidden />
       <Garland count={26} twinkle height={70} />
 
@@ -105,7 +140,7 @@ export default function Tv() {
         <>
           {showLyrics && (
             <div className="tv-lyrics-wrap">
-              <Lyrics media={media} videoId={np?.video_id ?? null} getPos={getPos} duration={np?.duration ?? 0} big={mode === "lyrics"} />
+              <Lyrics media={media} videoId={np?.video_id ?? null} getPos={getLyricsPos} duration={np?.duration ?? 0} big={mode === "lyrics"} />
             </div>
           )}
 

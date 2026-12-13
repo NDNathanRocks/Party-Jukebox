@@ -205,7 +205,25 @@ function TvSettings({ st, call }: { st: PartyState; call: Call }) {
           ))}
         </div>
       </div>
+      <SyncNudge label="Lyrics timing" value={st.rules.lyrics_offset ?? 0} onChange={(v) => set({ lyrics_offset: v })} />
+      <SyncNudge label="Video timing" value={st.rules.video_offset ?? 0} onChange={(v) => set({ video_offset: v })} />
+      <p className="h-hint">If the lyrics or video run ahead of the music you hear, press Later; if they lag, press Earlier.</p>
     </section>
+  );
+}
+
+function SyncNudge({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  const step = (d: number) => onChange(Math.max(-5, Math.min(5, Math.round((value + d) * 4) / 4)));
+  const shown = value === 0 ? "In sync" : `${Math.abs(value).toFixed(2)} s ${value > 0 ? "later" : "earlier"}`;
+  return (
+    <div className="h-field-row">
+      <span>{label}</span>
+      <div className="h-seg small">
+        <button onClick={() => step(-0.25)} aria-label={`${label}: earlier`}>Earlier</button>
+        <button className="h-nudge-value" onClick={() => onChange(0)} title="Reset">{shown}</button>
+        <button onClick={() => step(0.25)} aria-label={`${label}: later`}>Later</button>
+      </div>
+    </div>
   );
 }
 

@@ -55,6 +55,14 @@ def main() -> None:
     root.addHandler(fh)
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
+    class _NoWinResetNoise(logging.Filter):
+        """Windows asyncio logs a traceback whenever a server closes an idle connection (WinError 10054)."""
+
+        def filter(self, record: logging.LogRecord) -> bool:
+            return not (record.name == "asyncio" and record.exc_info and isinstance(record.exc_info[1], ConnectionResetError))
+
+    logging.getLogger("asyncio").addFilter(_NoWinResetNoise())
+
     if args.player == "pear":
         from .players.pear import PearPlayer
 

@@ -45,6 +45,7 @@ Pear Desktop is already installed (v3.12.1, it appears as "YouTube Music" in the
 - [ ] On your phone, open `/host` and enter the PIN **mistletoe**. Check that all three status dots are green.
 - [ ] Try **Pause** then **Play**, and move the volume slider.
 - [ ] Switch the TV mode to **Lyrics only**, then back to **Video + lyrics**. Pick a lyrics size that reads well from the couch.
+- [ ] **Calibrate timing** with the real speakers on: during a song with clear vocals, watch the TV. If the lyrics or the video run ahead of what you hear, tap **Later** under *Lyrics timing* / *Video timing* (0.25 s per tap); if they lag, tap **Earlier**. Bluetooth speakers and soundbars usually need 0.25–0.5 s **Later**. Tapping the middle value resets it.
 - [ ] Tap **Show fallback QR on TV** (your collaborative playlist is pre-filled), check the TV, then tap **Hide fallback QR**.
 
 ## 6. Resilience spot-check (1 minute, optional)

@@ -80,6 +80,24 @@ class YTMusicCatalog:
         res = self.yt.search(query, filter="videos", limit=limit)
         return [c for c in (_candidate(r, "video") for r in res) if c][:limit]
 
+    def get_timed_lyrics(self, video_id: str) -> list[dict[str, Any]] | None:
+        """YouTube Music's own line-timed lyrics (from Musixmatch) for exactly this recording, if it has them."""
+        wp = self.yt.get_watch_playlist(videoId=video_id, limit=1)
+        browse = wp.get("lyrics")
+        if not browse:
+            return None
+        res = self.yt.get_lyrics(browse, timestamps=True)
+        if not res or not res.get("hasTimestamps"):
+            return None
+        lines = []
+        for ln in res.get("lyrics") or []:
+            text = (getattr(ln, "text", "") or "").strip()
+            start = getattr(ln, "start_time", None)
+            if start is None:
+                continue
+            lines.append({"t": round(start / 1000, 2), "text": "" if text in ("\u266a", "") else text})
+        return lines if sum(1 for x in lines if x["text"]) >= 3 else None
+
     def get_video(self, video_id: str) -> VideoInfo | None:
         s = self.yt.get_song(video_id)
         vd = s.get("videoDetails") or {}

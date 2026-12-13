@@ -111,6 +111,10 @@ class Rules:
     adds_paused: bool = False
     tv_mode: str = "video_lyrics"
     lyrics_size: str = "m"  # s | m | l | xl
+    # Fine-tuning by eye for delays software can't see (e.g. a Bluetooth speaker or soundbar).
+    # Positive = show later. Seconds, quarter-second steps.
+    lyrics_offset: float = 0.0
+    video_offset: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -143,3 +147,5 @@ class Rules:
                 self.tv_mode = v
             elif k == "lyrics_size" and v in ("s", "m", "l", "xl"):
                 self.lyrics_size = v
+            elif k in ("lyrics_offset", "video_offset"):
+                setattr(self, k, round(max(-5.0, min(5.0, float(v))) * 4) / 4)

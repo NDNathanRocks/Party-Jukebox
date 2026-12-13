@@ -246,3 +246,12 @@
   gap: 14px;
   text-align: center;
 }
+.h-nudge-value {
+  min-width: 9.5em;
+  font-variant-numeric: tabular-nums;
+}
+.h-hint {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: rgba(233, 240, 234, 0.65);
+}

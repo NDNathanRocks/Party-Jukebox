@@ -5,6 +5,7 @@ and duration all line up.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -73,7 +74,10 @@ def acceptable(track: Track, rec: dict[str, Any]) -> bool:
 
 
 class LyricsService:
-    def __init__(self, client: httpx.AsyncClient | None = None):
+    """Timed lyrics. YouTube Music's own (timed to the exact recording Pear plays) first, LRCLIB second."""
+
+    def __init__(self, client: httpx.AsyncClient | None = None, ytm: Any = None):
+        self.ytm = ytm  # anything with get_timed_lyrics(video_id) (sync); optional
         self.http = client or httpx.AsyncClient(
             base_url="https://lrclib.net",
             timeout=8.0,
@@ -86,6 +90,18 @@ class LyricsService:
         if hit is not None:
             return hit
         result = {"video_id": track.video_id, "synced": None, "plain": None, "instrumental": False, "source": None}
+        if self.ytm is not None and hasattr(self.ytm, "get_timed_lyrics"):
+            try:
+                lines = await asyncio.wait_for(asyncio.to_thread(self.ytm.get_timed_lyrics, track.video_id), 10)
+            except Exception as e:  # noqa: BLE001 - fall through to LRCLIB
+                log.info("YTM lyrics unavailable for %s: %r", track.title, e)
+                lines = None
+            if lines:
+                result["synced"] = lines
+                result["plain"] = "\n".join(x["text"] for x in lines)
+                result["source"] = "ytmusic"
+                self.cache.set(track.video_id, result)
+                return result
         try:
             rec = await self._lookup(track)
         except Exception as e:  # noqa: BLE001 - lyrics are optional, never fail the party

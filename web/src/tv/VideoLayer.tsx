@@ -181,7 +181,17 @@ export function VideoLayer({
         if (Math.abs(drift) > HARD_SEEK) {
           p.seekTo(target + 0.25, true);
         } else if (Math.abs(drift) > SOFT) {
-          p.setPlaybackRate(drift > 0 ? 0.75 : 1.25);
+          // Nudge as gently as the player allows (some offer 0.05 steps, older ones only 0.25).
+          const want = drift > 0 ? 0.9 : 1.1;
+          let rates: number[] = [];
+          try {
+            rates = (p.getAvailablePlaybackRates?.() as number[]) ?? [];
+          } catch {
+            /* ignore */
+          }
+          const options = rates.filter((r) => (drift > 0 ? r < 1 : r > 1));
+          const rate = options.length ? options.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a)) : drift > 0 ? 0.75 : 1.25;
+          if (p.getPlaybackRate() !== rate) p.setPlaybackRate(rate);
         } else if (p.getPlaybackRate() !== 1) {
           p.setPlaybackRate(1);
         }

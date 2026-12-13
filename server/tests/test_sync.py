@@ -1,0 +1,87 @@
+"""Song clock on the agent (Pear sends no running position), timing nudges, lyric source order."""
+from __future__ import annotations
+
+import asyncio
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "agent"))
+
+from jukebox_agent.players.pear import PearPlayer  # noqa: E402
+
+from app.lyrics.lrclib import LyricsService  # noqa: E402
+from app.models import Rules, Track  # noqa: E402
+
+SONG = {"videoId": "abc", "title": "Raindance", "artist": "Dave", "songDuration": 220, "elapsedSeconds": 0}
+
+
+def run_player(steps):
+    async def go():
+        p = PearPlayer(state_dir=ROOT / "sim" / ".state-test")
+        out = []
+
+        async def emit(m):
+            out.append(m)
+
+        p._send_pairs_soon = lambda emit, delay=1.5: None
+        for msg, wait in steps:
+            if wait:
+                p._pos_at -= wait  # pretend `wait` seconds passed
+            await p._on_message(msg, emit)
+        return p, out
+
+    return asyncio.run(go())
+
+
+def test_clock_starts_at_song_change_and_ignores_stale_resend():
+    p, out = run_player([
+        ({"type": "VIDEO_CHANGED", "song": SONG, "position": 0}, 0),
+        # 40 s later Pear re-sends PLAYER_INFO (e.g. a reconnect) with a stale 0: must not rewind
+        ({"type": "PLAYER_INFO", "song": SONG, "position": 0, "isPlaying": True}, 40),
+    ])
+    assert len(out) == 1  # the re-send was swallowed
+    assert abs(p.current()["position"] - 40) < 0.2
+
+
+def test_whole_second_rounding_does_not_move_the_clock_but_a_seek_does():
+    p, out = run_player([
+        ({"type": "VIDEO_CHANGED", "song": SONG, "position": 0}, 0),
+        ({"type": "PLAYER_STATE_CHANGED", "isPlaying": False, "position": 30}, 30.7),  # floor(30.7)
+    ])
+    assert out[-1]["seeked"] is False and abs(out[-1]["position"] - 30.7) < 0.2
+    p2, out2 = run_player([
+        ({"type": "VIDEO_CHANGED", "song": SONG, "position": 0}, 0),
+        ({"type": "POSITION_CHANGED", "position": 90}, 10),  # someone dragged the seek bar
+    ])
+    assert out2[-1]["seeked"] is True and abs(out2[-1]["position"] - 90.5) < 0.01
+
+
+def test_offsets_clamped_to_quarter_seconds():
+    r = Rules()
+    r.update({"lyrics_offset": 0.6, "video_offset": -9})
+    assert r.lyrics_offset == 0.5 and r.video_offset == -5.0
+
+
+class FakeYTM:
+    def __init__(self, lines):
+        self.lines = lines
+
+    def get_timed_lyrics(self, video_id):
+        return self.lines
+
+
+def test_youtube_music_lyrics_preferred_then_lrclib():
+    t = Track(video_id="v1", title="Raindance", artist="Dave", duration=220)
+    lines = [{"t": 18.32, "text": "Let's get the party started"}, {"t": 19.89, "text": "a"}, {"t": 21.0, "text": "b"}]
+    svc = LyricsService(ytm=FakeYTM(lines))
+    res = asyncio.run(svc.get(t))
+    assert res["source"] == "ytmusic" and res["synced"][0]["t"] == 18.32
+
+    class NoLRC(LyricsService):
+        async def _lookup(self, track):
+            return {"syncedLyrics": "[00:17.81]Let's get the party started", "plainLyrics": "x"}
+
+    res2 = asyncio.run(NoLRC(ytm=FakeYTM(None)).get(t))
+    assert res2["source"] == "lrclib" and res2["synced"][0]["t"] == 17.81

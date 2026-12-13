@@ -99,6 +99,7 @@ def queue_counterparts(queue: dict[str, Any]) -> list[dict[str, Any]]:
 
 class PearPlayer:
     name = "pear"
+    JUMP = 1.5  # seconds of disagreement before Pear's whole-second position overrides our clock
 
     def __init__(self, base_url: str = "http://127.0.0.1:26538", state_dir: Path | None = None):
         self.base = base_url.rstrip("/")
@@ -177,31 +178,43 @@ class PearPlayer:
             backoff = min(backoff * 2, 10)
 
     async def _on_message(self, m: dict[str, Any], emit: Emit) -> None:
+        """Track the song position on our own clock.
+
+        Measured on Pear 3.12.1: it sends no POSITION_CHANGED during normal playback (its progress-bar
+        watcher no longer sees YouTube Music's updates), and positions it re-sends (PLAYER_INFO on connect,
+        GET /song) can be stale. Only the song change itself is a reliable timing mark, plus whole-second
+        positions on play/pause. So the clock starts at VIDEO_CHANGED and Pear's numbers only move it when
+        they disagree by more than JUMP seconds (a real seek or a stall), never for rounding noise.
+        """
         t = m.get("type")
         if t in ("PLAYER_INFO", "VIDEO_CHANGED") and m.get("song"):
             tr = _song_to_track(m["song"], m.get("position"), m.get("isPlaying", True if t == "VIDEO_CHANGED" else None))
+            same = self._track is not None and self._track.get("video_id") == tr["video_id"]
+            if t == "PLAYER_INFO" and same:
+                return  # a re-send for the song we're already timing: its position may be stale
             if t == "VIDEO_CHANGED":
                 tr["is_playing"] = True
+                tr["position"] = 0.0
             self._track, self._pos_at = tr, time.time()
             self._last_video = tr["video_id"]
             self._changed.set()
             await emit(tr)
             self._send_pairs_soon(emit)
-        elif t == "PLAYER_STATE_CHANGED":
-            if self._track:
-                self._track["is_playing"] = bool(m.get("isPlaying"))
-                self._track["position"] = float(m.get("position") or self._track["position"])
-                self._pos_at = time.time()
-            await emit({"type": "position", "position": float(m.get("position") or 0),
-                        "is_playing": bool(m.get("isPlaying"))})
-        elif t == "POSITION_CHANGED":
-            pos = float(m.get("position") or 0)
-            if self._track:
-                jumped = abs(pos - self.current()["position"]) > 2.5
-                self._track["position"] = pos
-                self._pos_at = time.time()
-                await emit({"type": "position", "position": pos, "is_playing": self._track.get("is_playing", True),
-                            "seeked": jumped})
+        elif t in ("PLAYER_STATE_CHANGED", "POSITION_CHANGED"):
+            if not self._track:
+                return
+            own = self.current()["position"]
+            playing = bool(m.get("isPlaying")) if t == "PLAYER_STATE_CHANGED" else self._track.get("is_playing", True)
+            reported = m.get("position")
+            pos, jumped = own, False
+            if isinstance(reported, (int, float)) and reported > 0:
+                guess = float(reported) + 0.5  # Pear floors to whole seconds
+                if abs(guess - own) > self.JUMP:
+                    pos, jumped = guess, True
+            self._track["position"] = pos
+            self._track["is_playing"] = playing
+            self._pos_at = time.time()
+            await emit({"type": "position", "position": pos, "is_playing": playing, "seeked": jumped})
 
     def _send_pairs_soon(self, emit: Emit, delay: float = 1.5) -> None:
         """Read the queue shortly after it changes and pass any new song/video pairs on."""
