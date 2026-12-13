@@ -99,7 +99,7 @@ export interface PartyState {
 
 export interface PartyEvent {
   type: "event";
-  kind: "added" | "now_playing" | "skipped";
+  kind: "added" | "now_playing" | "skipped" | "unavailable";
   title: string;
   artist?: string;
   by?: string | null;

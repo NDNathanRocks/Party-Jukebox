@@ -44,6 +44,12 @@ def _song_to_track(song: dict[str, Any], position: float | None = None, is_playi
     }
 
 
+def _renderer(item: dict[str, Any]) -> dict[str, Any]:
+    return item.get("playlistPanelVideoRenderer") or (
+        (item.get("playlistPanelVideoWrapperRenderer") or {}).get("primaryRenderer", {}).get("playlistPanelVideoRenderer")
+    ) or {}
+
+
 def queue_video_ids(queue: dict[str, Any]) -> tuple[list[str], int]:
     """Return (video ids in queue order, index of the selected item or -1)."""
     ids, sel = [], -1
@@ -248,8 +254,29 @@ class PearPlayer:
                 pass
         return self._last_video == video_id
 
+    async def _check_inserted(self, video_id: str) -> None:
+        """YouTube Music inserts region-blocked songs as dead entries (no title, `unplayableText`) and then
+        silently skips them, playing whatever is after. Catch that, take the dead entry out, and report it."""
+        r = await self._req("GET", "/queue")
+        q = r.json() if r.status_code == 200 else {}
+        items = (q or {}).get("items") or []
+        ids, sel = queue_video_ids(q or {})
+        spots = [i for i, v in enumerate(ids) if v == video_id]
+        if not spots:
+            return
+        idx = min(spots, key=lambda i: (i <= sel, abs(i - (sel + 1))))
+        rend = _renderer(items[idx])
+        if rend.get("unplayableText") or not rend.get("title"):
+            try:
+                await self._req("DELETE", f"/queue/{idx}")
+            except PlayerError as e:
+                log.warning("could not remove dead queue entry %s: %s", video_id, e)
+            raise PlayerError(f"unplayable: {video_id} is not available on YouTube Music here")
+
     async def queue_next(self, video_id: str, **meta: Any) -> None:
         await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
+        await asyncio.sleep(0.6)
+        await self._check_inserted(video_id)
         if getattr(self, "_emit", None):
             self._send_pairs_soon(self._emit)
 
@@ -259,6 +286,7 @@ class PearPlayer:
         # queue, so always insert right after the current item.
         await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
         await asyncio.sleep(0.8)
+        await self._check_inserted(video_id)  # before pressing next: never skip the current song for a dead entry
         if r.status_code == 204:
             # Fresh player with nothing loaded: jump to the inserted item by index.
             await self._jump_to(video_id)

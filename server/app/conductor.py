@@ -43,6 +43,7 @@ class Conductor:
         self.media: dict[str, Any] = {}  # media for the current track (lyrics, video)
         self.media_cache: dict[str, dict[str, Any]] = {}
         self.video_hints: dict[str, str] = {}  # audio video_id -> known music video id
+        self._swaps: dict[str, int] = {}  # queue item id -> unplayable swaps so far
         self.video_pairs: dict[str, dict[str, Any]] = {}  # audio video_id -> YTM's own video + time map
         self.stopped_since: float | None = None
         self.external_since: float | None = None
@@ -253,6 +254,8 @@ class Conductor:
                 self.last_error = f"{action} rejected: {rep.get('error')}"
                 log.warning(self.last_error)
                 self._release_handed(track.video_id)
+                if "unplayable" in str(rep.get("error") or ""):
+                    await self._on_unplayable(track)
                 self.notify()
                 return False
             np = self.engine.now_playing
@@ -262,6 +265,34 @@ class Conductor:
             self.last_error = ""
             self.notify()
             return True
+
+    async def _on_unplayable(self, track: Track) -> None:
+        """The player can't play this upload where it is (usually a region block). Swap every queued copy for
+        another upload of the same song, or take it out and tell the room if there's none."""
+        vid = track.video_id
+        if self.resolver:
+            self.resolver.unplayable.add(vid)
+        alts: list[Track] = []
+        if self.resolver:
+            try:
+                alts = await self.resolver.playable_alternatives(track)
+            except Exception as e:  # noqa: BLE001
+                log.warning("no alternatives for %s: %r", track.title, e)
+        E = self.engine
+        E.filler.tracks = [t for t in E.filler.tracks if t.video_id != vid]
+        for item in [q for q in E.queue.values() if q.track.video_id == vid]:
+            tries = self._swaps.get(item.id, 0) + 1
+            self._swaps[item.id] = tries
+            if alts and tries <= 3:
+                log.info("swapping unplayable %s (%s) for %s", track.title, vid, alts[0].video_id)
+                item.track = alts[0]
+            else:
+                log.info("removing unplayable %s (%s)", track.title, vid)
+                E.queue.pop(item.id, None)
+                if self.emit:
+                    await self.emit({"type": "event", "kind": "unavailable", "title": track.title,
+                                     "artist": track.artist}, ("tv", "host", "guest"))
+        self.notify()
 
     def _release_handed(self, video_id: str | None = None) -> None:
         self.handed = None
@@ -277,13 +308,20 @@ class Conductor:
             if not rep.get("ok"):
                 raise RuleError("player_error", "The player didn't respond. Try again.")
         else:
+            ok, tried = False, 0
             nxt = self.engine.take_next()
-            if nxt:
+            while nxt and not ok and tried < 4:
+                tried += 1
                 ok = await self._hand(nxt[0], "play_now")
+                if not ok and "unplayable" not in self.last_error:
+                    break
                 if not ok:
+                    nxt = self.engine.take_next()  # the swapped-in copy, or whatever is next
+            if not ok:
+                if nxt is None:
+                    await self.link.command("next")  # nothing (playable) of ours left: let the player move on
+                else:
                     raise RuleError("player_error", "The player didn't respond. Try again.")
-            else:
-                await self.link.command("next")
         log.info("skipped (%s)", reason)
 
     async def player_cmd(self, action: str, **args: Any) -> dict[str, Any]:

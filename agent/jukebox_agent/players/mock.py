@@ -23,6 +23,7 @@ class MockPlayer:
         self.speed = speed
         self.chaos = chaos  # probability per second of a simulated disconnect
         self.autoplay = autoplay
+        self.unplayable: set[str] = set()  # ids that behave like region-blocked songs in Pear
         self.rng = random.Random(seed)
         self.connected = False
         self.queue: list[dict[str, Any]] = []  # tracks after the current one
@@ -106,12 +107,18 @@ class MockPlayer:
         return {"video_id": video_id, "title": meta.get("title") or video_id, "artist": meta.get("artist") or "",
                 "duration": int(meta.get("duration") or 200), "album": None, "thumbnail": meta.get("thumbnail")}
 
+    def _check_playable(self, video_id: str) -> None:
+        if video_id in self.unplayable:
+            raise PlayerError(f"unplayable: {video_id} is not available on YouTube Music here")
+
     async def queue_next(self, video_id: str, **meta: Any) -> None:
         self._require()
+        self._check_playable(video_id)
         self.queue.insert(0, self._meta(video_id, meta))
 
     async def play_now(self, video_id: str, **meta: Any) -> None:
         self._require()
+        self._check_playable(video_id)
         self.queue.insert(0, self._meta(video_id, meta))
         await self._advance()
 

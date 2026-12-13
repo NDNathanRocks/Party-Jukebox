@@ -277,3 +277,32 @@ async def test_agent_autopilot_when_cloud_unreachable(rig):
     await wait_for(lambda: rig.player.cur["title"] == "Toxic", timeout=12, msg="agent played the hint itself")
     assert not any(e[2].startswith("auto") for e in rig.player.log)
     await rig.start_server()  # fixture teardown expects a running server
+
+
+async def test_region_blocked_upload_is_swapped_not_skipped(rig):
+    """YouTube Music lists some songs under several ids, some blocked where the player is. The guest's song
+    must still play (another upload of it), and nothing else gets skipped or played in its place."""
+    from app.catalog import fake
+
+    dup = fake.track_for("Last Christmas (Remastered)", "Wham!", 262)
+    fake.TRACKS.append(dup)
+    fake.BY_ID[dup.video_id] = dup
+    try:
+        async with httpx.AsyncClient(base_url=rig.url) as c:
+            a = await join(c, "Ana")
+            ref = await search_ref(c, a, "last christmas wham")
+            blocked = ref.split(":", 1)[1]
+            assert blocked != dup.video_id
+            rig.player.unplayable.add(blocked)
+            r = await c.post("/api/add", json={"ref": ref}, headers=a)
+            assert r.json()["ok"]
+            await wait_for(lambda: rig.player.cur and rig.player.cur["video_id"] == dup.video_id, timeout=12,
+                           msg="the other upload plays")
+            st = (await c.get("/api/state", headers=a)).json()
+            assert st["now_playing"]["added_by"] == "Ana" and st["queue"] == []
+            # the blocked id no longer shows up in search
+            res = (await c.get("/api/search", params={"q": "last christmas wham"}, headers=a)).json()["results"]
+            assert blocked not in [x["ref"].split(":", 1)[1] for x in res]
+    finally:
+        fake.TRACKS.remove(dup)
+        fake.BY_ID.pop(dup.video_id, None)

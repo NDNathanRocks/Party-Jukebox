@@ -22,7 +22,7 @@ export default function Tv() {
   const [, setTick] = useState(0);
 
   const onEvent = useCallback((e: PartyEvent) => {
-    if (e.kind !== "added") return;
+    if (e.kind !== "added" && e.kind !== "unavailable") return;
     const id = Date.now() + Math.random();
     setToasts((t) => [...t.slice(-2), { id, e }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6500);
@@ -185,10 +185,17 @@ export default function Tv() {
         {toasts.map(({ id, e }) => (
           <div key={id} className="tv-toast">
             <div className="art tv-toast-art" style={{ backgroundImage: e.thumbnail ? `url(${e.thumbnail})` : undefined }} />
-            <div>
-              <b>{e.by}</b> added
-              <div className="tv-toast-title">{e.title}</div>
-            </div>
+            {e.kind === "unavailable" ? (
+              <div>
+                Not available on YouTube Music here, so it was taken out
+                <div className="tv-toast-title">{e.title}</div>
+              </div>
+            ) : (
+              <div>
+                <b>{e.by}</b> added
+                <div className="tv-toast-title">{e.title}</div>
+              </div>
+            )}
           </div>
         ))}
       </div>

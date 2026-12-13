@@ -12,7 +12,7 @@ from collections import OrderedDict
 from typing import Any, Callable
 
 from ..models import Track
-from ..textnorm import core_title, fold, primary_artist, similarity
+from ..textnorm import core_title, fold, primary_artist, similarity, split_artists
 from .base import MusicCatalog, SpotifySource, VideoInfo
 from .links import LinkRef, find_link, parse_url
 from .matcher import Candidate, MatchResult, SourceTrack, choose
@@ -73,6 +73,7 @@ class Resolver:
         self.fallback_catalog = fallback_catalog
         self.cache = TTLCache()
         self.tracks = TTLCache(maxsize=5000, ttl=6 * 3600)  # video_id -> Track seen in results
+        self.unplayable: set[str] = set()  # ids the player reported as blocked/unavailable where it is
 
     async def _run(self, fn: Callable, *args, cache_key: Any = None, ttl: float | None = None) -> Any:
         if cache_key is not None:
@@ -111,10 +112,11 @@ class Resolver:
         if not query:
             return []
         songs: list[Candidate] = await self._cat("search_songs", query, limit, cache_key=("s", fold(query)))
-        out = [c.track for c in songs]
+        out = [c.track for c in songs if c.track.video_id not in self.unplayable]
         if len(out) < 4:
             vids: list[Candidate] = await self._cat("search_videos", query, 6, cache_key=("v", fold(query)))
-            out += [c.track for c in vids if c.track.video_id not in {t.video_id for t in out}]
+            out += [c.track for c in vids if c.track.video_id not in {t.video_id for t in out}
+                    and c.track.video_id not in self.unplayable]
         self._remember(out)
         return out[:limit]
 
@@ -174,6 +176,7 @@ class Resolver:
                 cands += await self._cat("search_songs", src.isrc, 5, cache_key=("s", src.isrc))
             except LookupError_:
                 pass
+        cands = [c for c in cands if c.track.video_id not in self.unplayable]
         result = choose(src, cands)
         if not result.confident:
             # Some songs only exist as music videos, or the song search missed. Widen.
@@ -183,9 +186,28 @@ class Resolver:
                 cands += await self._cat("search_songs", q2, 10, cache_key=("s", fold(q2)))
             except LookupError_:
                 pass
+            cands = [c for c in cands if c.track.video_id not in self.unplayable]
             result = choose(src, cands)
         self._remember([c.track for c in cands])
         return result
+
+    async def playable_alternatives(self, track: Track, limit: int = 3) -> list[Track]:
+        """Other uploads of the same recording, for when the player says this one can't be played here
+        (YouTube Music often lists one song under several ids, some blocked in some countries)."""
+        src = SourceTrack(title=track.title, artists=split_artists(track.artist) or [track.artist],
+                          duration=track.duration, album=track.album)
+        res = await self.match_source(src)
+        out = []
+        for c in res.candidates:
+            t = c.track
+            if t.video_id == track.video_id or t.video_id in self.unplayable:
+                continue
+            if c.reasons.get("title", 0) < 0.8 or c.reasons.get("artist", 0) < 0.7:
+                continue
+            if track.duration and t.duration and abs(track.duration - t.duration) > 6:
+                continue
+            out.append(t)
+        return out[:limit]
 
     async def _from_video(self, video_id: str) -> tuple[Track, str | None]:
         """A YouTube video id -> the track to play (prefer official audio) + optional video id for the TV."""
