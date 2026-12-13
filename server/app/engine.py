@@ -1,0 +1,559 @@
+"""The party rules engine: pure, synchronous, clock-injectable.
+
+No I/O lives here, which keeps every rule unit-testable. The ``Conductor``
+(conductor.py) drives the engine from player events; the API layer calls the
+guest/host operations below.
+"""
+from __future__ import annotations
+
+import secrets
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from .models import Guest, QueueItem, Rules, Track
+from .textnorm import fold, looks_christmassy, song_key
+
+MAX_NAME_LEN = 24
+MAX_QUEUE_TOTAL = 300  # hard safety cap on the whole queue
+HISTORY_KEEP = 200
+
+
+class RuleError(Exception):
+    """A friendly, user-facing refusal. ``code`` is stable for the frontend."""
+
+    def __init__(self, code: str, message: str, **extra: Any):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.extra = extra
+
+
+@dataclass
+class NowPlaying:
+    track: Track
+    source: str  # "guest" | "filler" | "external"
+    guest_id: str | None = None
+    item_id: str | None = None
+    started_at: float = 0.0
+    position: float = 0.0
+    position_at: float = 0.0  # server clock when position was reported
+    is_playing: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "track": self.track.to_dict(),
+            "source": self.source,
+            "guest_id": self.guest_id,
+            "item_id": self.item_id,
+            "started_at": self.started_at,
+            "position": self.position,
+            "position_at": self.position_at,
+            "is_playing": self.is_playing,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "NowPlaying":
+        return cls(
+            track=Track.from_dict(d["track"]),
+            source=d["source"],
+            guest_id=d.get("guest_id"),
+            item_id=d.get("item_id"),
+            started_at=d.get("started_at", 0.0),
+            position=d.get("position", 0.0),
+            position_at=d.get("position_at", 0.0),
+            is_playing=d.get("is_playing", True),
+        )
+
+
+@dataclass
+class Filler:
+    name: str = ""
+    source_url: str = ""
+    tracks: list[Track] = field(default_factory=list)
+    index: int = 0
+
+    def next_track(self) -> Track | None:
+        if not self.tracks:
+            return None
+        t = self.tracks[self.index % len(self.tracks)]
+        self.index = (self.index + 1) % len(self.tracks)
+        return t
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "source_url": self.source_url, "index": self.index,
+                "tracks": [t.to_dict() for t in self.tracks]}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "Filler":
+        return cls(name=d.get("name", ""), source_url=d.get("source_url", ""),
+                   index=d.get("index", 0), tracks=[Track.from_dict(t) for t in d.get("tracks", [])])
+
+
+@dataclass
+class HistoryEntry:
+    track: Track
+    guest_id: str | None
+    source: str
+    played_at: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"track": self.track.to_dict(), "guest_id": self.guest_id,
+                "source": self.source, "played_at": self.played_at}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "HistoryEntry":
+        return cls(Track.from_dict(d["track"]), d.get("guest_id"), d.get("source", "guest"), d["played_at"])
+
+
+class PartyEngine:
+    def __init__(self, clock: Callable[[], float] = time.time, rules: Rules | None = None):
+        self.clock = clock
+        self.rules = rules or Rules()
+        self.guests: dict[str, Guest] = {}
+        self.queue: dict[str, QueueItem] = {}
+        self.now_playing: NowPlaying | None = None
+        self.locked_next: QueueItem | None = None  # already handed to the player
+        self.locked_next_source: str | None = None
+        self.locked_filler: Track | None = None
+        self.history: list[HistoryEntry] = []
+        self.skip_votes: set[str] = set()
+        self.filler = Filler()
+        self.fallback_url: str = ""
+        self.show_fallback: bool = False
+        self.announcement: str = ""
+        self.version = 0  # bumps on every state change; used by clients and snapshots
+
+    # ------------------------------------------------------------------ guests
+    def touch(self, guest_id: str) -> Guest:
+        g = self.guests.get(guest_id)
+        if not g:
+            raise RuleError("unknown_guest", "We lost track of you. Please pick your name again.")
+        if g.banned:
+            raise RuleError("banned", "The host has removed you from the jukebox.")
+        g.last_seen = self.clock()
+        return g
+
+    def join(self, name: str, guest_id: str | None = None) -> Guest:
+        name = " ".join((name or "").split())[:MAX_NAME_LEN]
+        if not name:
+            raise RuleError("bad_name", "Pick a name so people know who added what.")
+        now = self.clock()
+        if guest_id and guest_id in self.guests:
+            g = self.guests[guest_id]
+            if g.banned:
+                raise RuleError("banned", "The host has removed you from the jukebox.")
+            g.name = name
+            g.last_seen = now
+        else:
+            g = Guest(id=guest_id or secrets.token_urlsafe(12), name=name, joined_at=now, last_seen=now)
+            self.guests[g.id] = g
+        self._changed()
+        return g
+
+    def active_guest_ids(self) -> set[str]:
+        cutoff = self.clock() - self.rules.active_window_seconds
+        return {g.id for g in self.guests.values() if g.last_seen >= cutoff and not g.banned}
+
+    # ------------------------------------------------------------------- queue
+    def waiting_for(self, guest_id: str) -> list[QueueItem]:
+        items = [q for q in self.queue.values() if q.guest_id == guest_id]
+        return sorted(items, key=lambda q: q.added_at)
+
+    def _recently_played_keys(self) -> tuple[set[str], set[str]]:
+        cutoff = self.clock() - self.rules.recent_played_block_minutes * 60
+        ids, keys = set(), set()
+        for h in self.history:
+            if h.played_at >= cutoff and h.source == "guest":
+                ids.add(h.track.video_id)
+                keys.add(song_key(h.track.title, h.track.artist))
+        return ids, keys
+
+    def check_can_add(self, guest_id: str, track: Track, as_host: bool = False) -> None:
+        g = self.touch(guest_id) if not as_host else self.guests.get(guest_id)
+        if not as_host:
+            assert g is not None
+            if g.muted:
+                raise RuleError("muted", "The host has paused your requests for now. You can still vote!")
+            if self.rules.adds_paused:
+                raise RuleError("adds_paused", "The host has paused new requests for a moment. Try again soon!")
+            mine = self.waiting_for(guest_id)
+            if len(mine) >= self.rules.max_waiting_per_guest:
+                raise RuleError(
+                    "limit",
+                    f"You already have {len(mine)} songs waiting (the limit is "
+                    f"{self.rules.max_waiting_per_guest}). Once one plays you can add another.",
+                )
+        if track.duration and track.duration > self.rules.max_song_seconds:
+            mins = self.rules.max_song_seconds // 60
+            raise RuleError("too_long", f"That one's a bit long for a party. Songs up to {mins} minutes, please.")
+        if len(self.queue) >= MAX_QUEUE_TOTAL:
+            raise RuleError("queue_full", "The queue is packed! Try again in a few songs.")
+        key = song_key(track.title, track.artist)
+        for q in self._all_pending():
+            if q.track.video_id == track.video_id or song_key(q.track.title, q.track.artist) == key:
+                who = self.guests.get(q.guest_id)
+                by = f" by {who.name}" if who else ""
+                raise RuleError("duplicate_queued", f"Great minds! \"{q.track.title}\" is already in the queue{by}. Give it a vote instead.",
+                                item_id=q.id)
+        np = self.now_playing
+        if np and (np.track.video_id == track.video_id or song_key(np.track.title, np.track.artist) == key):
+            raise RuleError("duplicate_playing", f"\"{track.title}\" is playing right now!")
+        ids, keys = self._recently_played_keys()
+        if track.video_id in ids or key in keys:
+            raise RuleError("duplicate_recent", f"\"{track.title}\" played not long ago. Let's give it a rest for a bit.")
+
+    def _all_pending(self) -> list[QueueItem]:
+        items = list(self.queue.values())
+        if self.locked_next:
+            items.append(self.locked_next)
+        return items
+
+    def add(self, guest_id: str, track: Track, as_host: bool = False) -> QueueItem:
+        self.check_can_add(guest_id, track, as_host=as_host)
+        item = QueueItem(id=secrets.token_urlsafe(8), track=track, guest_id=guest_id, added_at=self.clock())
+        self.queue[item.id] = item
+        self._changed()
+        return item
+
+    def remove(self, item_id: str, guest_id: str | None = None, as_host: bool = False) -> QueueItem:
+        item = self.queue.get(item_id)
+        if not item:
+            raise RuleError("not_found", "That song isn't in the queue any more.")
+        if not as_host and item.guest_id != guest_id:
+            raise RuleError("not_yours", "You can only remove songs you added.")
+        del self.queue[item_id]
+        self._changed()
+        return item
+
+    def vote(self, guest_id: str, item_id: str, value: int) -> QueueItem:
+        g = self.touch(guest_id)
+        item = self.queue.get(item_id)
+        if not item:
+            raise RuleError("not_found", "That song has already started or was removed.")
+        if value < 0 and not self.rules.allow_downvotes:
+            raise RuleError("no_downvotes", "Downvotes are switched off tonight. Only good vibes!")
+        item.up.discard(g.id)
+        item.down.discard(g.id)
+        if value > 0:
+            item.up.add(g.id)
+        elif value < 0:
+            item.down.add(g.id)
+        self._changed()
+        return item
+
+    def ordered_queue(self) -> list[QueueItem]:
+        """Votes order the queue; ties go to the earlier add; host pins go first.
+
+        Fairness: within the top ``fairness_window`` positions a single guest may
+        hold at most ``fairness_max_in_window`` songs, and the same guest never
+        gets two positions in a row when someone else's song could go there.
+        """
+        pinned = sorted((q for q in self.queue.values() if q.pinned_at is not None),
+                        key=lambda q: -q.pinned_at)  # latest pin on top
+        rest = sorted((q for q in self.queue.values() if q.pinned_at is None),
+                      key=lambda q: (-q.score, q.added_at))
+        out: list[QueueItem] = list(pinned)
+        window, cap = self.rules.fairness_window, self.rules.fairness_max_in_window
+        remaining = rest
+        while remaining:
+            pos = len(out)
+            prev = out[-1].guest_id if out else None
+            counts: dict[str, int] = {}
+            if pos < window:  # everything placed so far is inside the window
+                for q in out:
+                    counts[q.guest_id] = counts.get(q.guest_id, 0) + 1
+
+            def ok(q: QueueItem, strict: bool) -> bool:
+                if pos < window and counts.get(q.guest_id, 0) >= cap:
+                    return False
+                if strict and q.guest_id == prev:
+                    return False
+                return True
+
+            pick = next((q for q in remaining if ok(q, True)), None)
+            if pick is None:
+                pick = next((q for q in remaining if ok(q, False)), None)
+            if pick is None:
+                pick = remaining[0]
+            out.append(pick)
+            remaining = [q for q in remaining if q is not pick]
+        return out
+
+    # ---------------------------------------------------------------- skipping
+    def skip_needed(self) -> int:
+        active = max(1, len(self.active_guest_ids()))
+        return int(active * self.rules.skip_threshold) + 1
+
+    def vote_skip(self, guest_id: str, on: bool = True) -> bool:
+        """Returns True if the vote pushed the current song over the line."""
+        g = self.touch(guest_id)
+        if not self.now_playing:
+            raise RuleError("nothing_playing", "Nothing is playing right now.")
+        if on:
+            self.skip_votes.add(g.id)
+        else:
+            self.skip_votes.discard(g.id)
+        self._changed()
+        active = self.active_guest_ids()
+        votes = len(self.skip_votes & active)
+        return votes >= self.skip_needed()
+
+    # ------------------------------------------------------------- host tools
+    def move_to_top(self, item_id: str) -> None:
+        item = self.queue.get(item_id)
+        if not item:
+            raise RuleError("not_found", "That song isn't in the queue any more.")
+        item.pinned_at = self.clock()
+        self._changed()
+
+    def set_muted(self, guest_id: str, muted: bool) -> None:
+        g = self.guests.get(guest_id)
+        if not g:
+            raise RuleError("unknown_guest", "No such guest.")
+        g.muted = muted
+        self._changed()
+
+    def set_banned(self, guest_id: str, banned: bool) -> None:
+        g = self.guests.get(guest_id)
+        if not g:
+            raise RuleError("unknown_guest", "No such guest.")
+        g.banned = banned
+        if banned:
+            for q in list(self.queue.values()):
+                if q.guest_id == guest_id:
+                    del self.queue[q.id]
+            for q in self.queue.values():
+                q.up.discard(guest_id)
+                q.down.discard(guest_id)
+            self.skip_votes.discard(guest_id)
+        self._changed()
+
+    def update_rules(self, patch: dict[str, Any]) -> None:
+        self.rules.update(patch)
+        self._changed()
+
+    # ----------------------------------------------------- player hand-offs
+    def take_next(self) -> tuple[Track, str, QueueItem | None] | None:
+        """Pick the next track for the player and lock it out of voting.
+
+        Returns (track, source, item). Guest queue first, then filler.
+        Idempotent: once locked, the same choice is returned until consumed.
+        """
+        if self.locked_next:
+            return self.locked_next.track, "guest", self.locked_next
+        if self.locked_filler:
+            return self.locked_filler, "filler", None
+        ordered = self.ordered_queue()
+        if ordered:
+            item = ordered[0]
+            del self.queue[item.id]
+            self.locked_next = item
+            self._changed()
+            return item.track, "guest", item
+        recent_ids, recent_keys = self._recently_played_keys()
+        for _ in range(max(1, len(self.filler.tracks))):
+            t = self.filler.next_track()
+            if t is None:
+                break
+            np = self.now_playing
+            if np and np.track.video_id == t.video_id and len(self.filler.tracks) > 1:
+                continue
+            self.locked_filler = t
+            self._changed()
+            return t, "filler", None
+        return None
+
+    def release_locked(self) -> None:
+        """Put a locked-but-not-started guest song back into the votable queue."""
+        if self.locked_next:
+            self.queue[self.locked_next.id] = self.locked_next
+            self.locked_next = None
+        self.locked_filler = None
+        self._changed()
+
+    def track_started(self, track: Track) -> NowPlaying:
+        """Player reports a new track. Match it against what we handed over."""
+        now = self.clock()
+        if self.now_playing:
+            self._archive(self.now_playing, now)
+        if self.locked_next and self.locked_next.track.video_id == track.video_id:
+            item = self.locked_next
+            self.locked_next = None
+            np = NowPlaying(track=item.track, source="guest", guest_id=item.guest_id, item_id=item.id,
+                            started_at=now, position_at=now)
+        elif self.locked_filler and self.locked_filler.video_id == track.video_id:
+            np = NowPlaying(track=self.locked_filler, source="filler", started_at=now, position_at=now)
+            self.locked_filler = None
+        else:
+            # Something we didn't pick (host used the player directly, or autoplay).
+            queued = next((q for q in self.queue.values() if q.track.video_id == track.video_id), None)
+            if queued:
+                del self.queue[queued.id]
+                np = NowPlaying(track=queued.track, source="guest", guest_id=queued.guest_id, item_id=queued.id,
+                                started_at=now, position_at=now)
+            else:
+                np = NowPlaying(track=track, source="external", started_at=now, position_at=now)
+        self.now_playing = np
+        self.skip_votes.clear()
+        self._changed()
+        return np
+
+    def track_stopped(self) -> None:
+        if self.now_playing:
+            self._archive(self.now_playing, self.clock())
+        self.now_playing = None
+        self.skip_votes.clear()
+        self._changed()
+
+    def _archive(self, np: NowPlaying, now: float) -> None:
+        self.history.append(HistoryEntry(np.track, np.guest_id, np.source, now))
+        if len(self.history) > HISTORY_KEEP:
+            self.history = self.history[-HISTORY_KEEP:]
+
+    def update_position(self, position: float, is_playing: bool | None = None) -> None:
+        if self.now_playing:
+            self.now_playing.position = max(0.0, float(position))
+            self.now_playing.position_at = self.clock()
+            if is_playing is not None:
+                self.now_playing.is_playing = is_playing
+
+    # ------------------------------------------------------------ views
+    def guest_name(self, guest_id: str | None) -> str | None:
+        if not guest_id:
+            return None
+        g = self.guests.get(guest_id)
+        return g.name if g else None
+
+    def item_view(self, q: QueueItem, viewer: str | None = None) -> dict[str, Any]:
+        t = q.track
+        d = {
+            "id": q.id,
+            "video_id": t.video_id,
+            "title": t.title,
+            "artist": t.artist,
+            "duration": t.duration,
+            "thumbnail": t.thumbnail,
+            "added_by": self.guest_name(q.guest_id),
+            "guest_id": q.guest_id,
+            "score": q.score,
+            "up": len(q.up),
+            "down": len(q.down),
+            "pinned": q.pinned_at is not None,
+            "festive": looks_christmassy(t.title, t.album),
+        }
+        if viewer:
+            d["my_vote"] = 1 if viewer in q.up else (-1 if viewer in q.down else 0)
+            d["mine"] = q.guest_id == viewer
+        return d
+
+    def public_state(self, viewer: str | None = None) -> dict[str, Any]:
+        np = self.now_playing
+        active = self.active_guest_ids()
+        up_next: list[dict[str, Any]] = []
+        if self.locked_next:
+            v = self.item_view(self.locked_next, viewer)
+            v["locked"] = True
+            up_next.append(v)
+        up_next += [self.item_view(q, viewer) for q in self.ordered_queue()]
+        if not up_next and self.locked_filler:
+            t = self.locked_filler
+            up_next.append({"id": "filler", "video_id": t.video_id, "title": t.title, "artist": t.artist,
+                            "duration": t.duration, "thumbnail": t.thumbnail, "added_by": None,
+                            "filler": True, "locked": True, "score": 0, "up": 0, "down": 0})
+        now_view = None
+        if np:
+            now_view = {
+                **np.track.to_dict(),
+                "source": np.source,
+                "added_by": self.guest_name(np.guest_id) if np.source == "guest" else None,
+                "position": np.position,
+                "position_at": np.position_at,
+                "is_playing": np.is_playing,
+                "skip_votes": len(self.skip_votes & active),
+                "skip_needed": self.skip_needed(),
+                "i_voted_skip": bool(viewer and viewer in self.skip_votes),
+                "festive": looks_christmassy(np.track.title, np.track.album),
+            }
+        return {
+            "version": self.version,
+            "server_time": self.clock(),
+            "now_playing": now_view,
+            "queue": up_next,
+            "rules": {
+                "max_waiting_per_guest": self.rules.max_waiting_per_guest,
+                "max_song_minutes": self.rules.max_song_seconds // 60,
+                "christmas_only": self.rules.christmas_only,
+                "allow_downvotes": self.rules.allow_downvotes,
+                "adds_paused": self.rules.adds_paused,
+                "tv_mode": self.rules.tv_mode,
+                "lyrics_size": self.rules.lyrics_size,
+            },
+            "active_guests": len(active),
+            "fallback": {"show": self.show_fallback, "url": self.fallback_url if self.show_fallback else ""},
+            "announcement": self.announcement,
+            "filler_name": self.filler.name,
+        }
+
+    def search_dupe_hint(self, video_id: str, title: str, artist: str) -> str | None:
+        """Lightweight hint for search results: 'queued' / 'playing' / 'played'."""
+        key = song_key(title, artist)
+        for q in self._all_pending():
+            if q.track.video_id == video_id or song_key(q.track.title, q.track.artist) == key:
+                return "queued"
+        np = self.now_playing
+        if np and (np.track.video_id == video_id or song_key(np.track.title, np.track.artist) == key):
+            return "playing"
+        ids, keys = self._recently_played_keys()
+        if video_id in ids or key in keys:
+            return "played"
+        return None
+
+    # ------------------------------------------------------- snapshots
+    def _changed(self) -> None:
+        self.version += 1
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "schema": 1,
+            "taken_at": self.clock(),
+            "version": self.version,
+            "rules": self.rules.to_dict(),
+            "guests": [g.to_dict() for g in self.guests.values()],
+            "queue": [q.to_dict() for q in self.queue.values()],
+            "locked_next": self.locked_next.to_dict() if self.locked_next else None,
+            "now_playing": self.now_playing.to_dict() if self.now_playing else None,
+            "history": [h.to_dict() for h in self.history[-HISTORY_KEEP:]],
+            "filler": self.filler.to_dict(),
+            "fallback_url": self.fallback_url,
+            "show_fallback": self.show_fallback,
+            "announcement": self.announcement,
+        }
+
+    def restore(self, snap: dict[str, Any]) -> None:
+        if snap.get("schema") != 1:
+            raise ValueError("unknown snapshot schema")
+        self.rules = Rules.from_dict(snap.get("rules", {}))
+        self.guests = {g["id"]: Guest.from_dict(g) for g in snap.get("guests", [])}
+        self.queue = {q["id"]: QueueItem.from_dict(q) for q in snap.get("queue", [])}
+        ln = snap.get("locked_next")
+        # A locked song may or may not have reached the player; put it back in
+        # the queue so it is never lost. Duplicate start is handled in track_started.
+        if ln:
+            item = QueueItem.from_dict(ln)
+            item.pinned_at = item.pinned_at or self.clock()
+            self.queue[item.id] = item
+        self.locked_next = None
+        self.locked_filler = None
+        np = snap.get("now_playing")
+        self.now_playing = NowPlaying.from_dict(np) if np else None
+        self.history = [HistoryEntry.from_dict(h) for h in snap.get("history", [])]
+        self.filler = Filler.from_dict(snap.get("filler", {}))
+        self.fallback_url = snap.get("fallback_url", "")
+        self.show_fallback = bool(snap.get("show_fallback", False))
+        self.announcement = snap.get("announcement", "")
+        self.version = int(snap.get("version", 0)) + 1
+
+
+def normalize_name_for_compare(name: str) -> str:
+    return fold(name)
