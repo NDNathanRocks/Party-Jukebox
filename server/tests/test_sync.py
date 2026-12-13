@@ -112,3 +112,26 @@ def test_agent_keeps_the_filler_when_the_server_sends_it_unchanged(tmp_path):
     b = Agent("http://127.0.0.1:1", "t", MockPlayer(), tmp_path)
     b.save_snapshot({"schema": 1, "version": 3, "filler": {"same": True, "index": 9}})
     assert b.load_snapshot()["filler"]["tracks"][1] == {"video_id": "b"} and b.load_snapshot()["filler"]["index"] == 9
+
+
+def test_search_ranks_like_the_server_but_hands_out_the_local_copy():
+    from app.catalog.matcher import Candidate
+    from app.catalog.resolver import Resolver
+    from app.catalog.fake import FakeSpotify
+
+    def cand(vid, title, artist, dur=228):
+        return Candidate(Track(vid, title, artist, dur), "song", "MUSIC_VIDEO_TYPE_ATV")
+
+    class Server:
+        def search_songs(self, q, limit=10):
+            return [cand("US_ID", "Firework", "Katy Perry"), cand("cover1", "Firework", "Starlite Singers")]
+
+    class PartyPc:
+        def search_songs(self, q, limit=10):
+            if "katy" in q.lower():
+                return [cand("HERE_ID", "Firework", "Katy Perry")]
+            return [cand("cover1", "Firework", "Starlite Singers"), cand("other", "Fireworks", "Someone")]
+
+    r = Resolver(Server(), FakeSpotify(), local_catalog=lambda: PartyPc())
+    out = asyncio.run(r.search("firework", 8))
+    assert [t.video_id for t in out] == ["HERE_ID", "cover1", "other"]

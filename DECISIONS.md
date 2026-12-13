@@ -109,7 +109,9 @@ and even a stale song. The video ran ahead and the lyrics fell behind after a st
 ## Search from the party PC, and a lighter TV (added Dec 13)
 - **Search where the player is.** The cloud server is in the US; YouTube Music lists songs under different ids per
   country and blocks some (Katy Perry's "Firework" came back as an id blocked here). All catalogue lookups now go
-  to the agent's catalogue first (5 s limit) and fall back to the server's own. Unplayable songs that still slip
+  to the agent's catalogue first (5 s limit) and fall back to the server's own. Guest search runs both in
+  parallel: the cloud's ranking (an anonymous search here ranked covers above Katy Perry for "firework"), with each
+  song swapped for the party PC's copy of it, then the PC's other results. Unplayable songs that still slip
   through are swapped for another upload at play time.
 - **TV rendering:** the garland's 26 blurred, animated SVG bulbs (a full repaint every frame) became a static
   SVG plus gradient glows that only animate opacity (compositor-only); the 60 px-blurred background no longer
