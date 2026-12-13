@@ -36,6 +36,19 @@ function loadYT(): Promise<any> {
 const HARD_SEEK = 0.7; // seconds of drift before we jump
 const SOFT = 0.12; // drift we nudge with playback rate
 
+type VideoInfo = NonNullable<NonNullable<Media>["video"]>;
+
+/** Where the video should be for a given song position; null inside a part the video doesn't have. */
+function videoTime(v: VideoInfo, audioPos: number): number | null {
+  const segs = v.segments;
+  if (!segs || !segs.length) return audioPos + (v.offset ?? 0);
+  for (const [a, vs, d] of segs) {
+    if (audioPos >= a - 0.5 && audioPos <= a + d + 0.5) return vs + (audioPos - a);
+  }
+  if (audioPos < segs[0][0]) return segs[0][1] + (audioPos - segs[0][0]); // lead-in before the map starts
+  return null;
+}
+
 export function VideoLayer({
   media,
   audioVideoId,
@@ -127,7 +140,7 @@ export function VideoLayer({
       badSince.current = null;
       badTotal.current = 0;
       setShowing(false);
-      p.loadVideoById({ videoId: wantId, startSeconds: Math.max(0, getPos.current() + (video?.offset ?? 0) + 0.4) });
+      p.loadVideoById({ videoId: wantId, startSeconds: Math.max(0, (video ? videoTime(video, getPos.current() + 0.4) : null) ?? 0) });
       p.mute();
     }
   }, [wantId, video?.offset, isReady]);
@@ -148,7 +161,14 @@ export function VideoLayer({
       } catch {
         return;
       }
-      const target = getPos.current() + (video.offset ?? 0);
+      const mapped = videoTime(video, getPos.current());
+      if (mapped === null) {
+        // a stretch of the song the video cut out: show the art until the video picks up again
+        badSince.current = null;
+        setShowing(false);
+        return;
+      }
+      const target = mapped;
       if (!playing) {
         if (state === 1) p.pauseVideo();
       } else if (state === 2 || state === 5 || state === -1) {
@@ -174,7 +194,7 @@ export function VideoLayer({
           /* ignore */
         }
       }
-      const healthy = state === 1 && durOk && Math.abs(drift) < 0.5 && target < video.duration - 1;
+      const healthy = state === 1 && durOk && Math.abs(drift) < 0.5 && target >= 0 && target < video.duration - 1;
       const now = Date.now();
       if (healthy) {
         badSince.current = null;

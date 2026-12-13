@@ -223,6 +223,29 @@ class Resolver:
         return self.tracks.get(video_id)
 
     # -------------------------------------------------------- TV music video
+    async def paired_video(self, pair: dict[str, Any]) -> dict[str, Any] | None:
+        """A video YouTube Music itself pairs with the song, with its time map: synced by construction.
+
+        Only embeddability is checked; if that lookup fails we still try it (the TV falls back to art
+        on a player error).
+        """
+        mv = pair.get("mv_id")
+        segs = [s for s in pair.get("segments") or [] if isinstance(s, (list, tuple)) and len(s) == 3]
+        if not mv or not segs:
+            return None
+        duration = float(pair.get("mv_duration") or 0)
+        try:
+            vi = await self._cat("get_video", mv, cache_key=("vi", mv))
+        except LookupError_:
+            vi = None
+        if vi is not None:
+            if not vi.playable_in_embed:
+                return None
+            duration = vi.duration or duration
+        a0, v0, _ = segs[0]
+        return {"video_id": mv, "duration": duration, "synced": True, "offset": round(v0 - a0, 3),
+                "segments": [[float(a), float(v), float(d)] for a, v, d in segs], "source": "ytm_pair"}
+
     async def find_music_video(self, track: Track, hint: str | None = None) -> dict[str, Any] | None:
         """Find an embeddable official video for the TV. ``synced`` says whether it lines up with the audio."""
         key = ("mv", track.video_id)

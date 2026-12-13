@@ -47,7 +47,14 @@ export interface Media {
   video_id: string;
   ready: boolean;
   lyrics: { synced: LyricLine[] | null; plain: string | null; instrumental: boolean } | null;
-  video: { video_id: string; duration: number; synced: boolean; offset: number } | null;
+  video: {
+    video_id: string;
+    duration: number;
+    synced: boolean;
+    offset: number;
+    /** [audio start, video start, length] in seconds: YouTube Music's own song-to-video time map */
+    segments?: [number, number, number][];
+  } | null;
 }
 
 export interface PlayerStatus {

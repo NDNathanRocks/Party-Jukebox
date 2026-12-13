@@ -43,6 +43,7 @@ class Conductor:
         self.media: dict[str, Any] = {}  # media for the current track (lyrics, video)
         self.media_cache: dict[str, dict[str, Any]] = {}
         self.video_hints: dict[str, str] = {}  # audio video_id -> known music video id
+        self.video_pairs: dict[str, dict[str, Any]] = {}  # audio video_id -> YTM's own video + time map
         self.stopped_since: float | None = None
         self.external_since: float | None = None
         self.last_error = ""
@@ -99,11 +100,46 @@ class Conductor:
                 await self.emit({"type": "pos", "video_id": np.track.video_id, "position": np.position,
                                  "position_at": np.position_at, "is_playing": np.is_playing,
                                  "server_time": self.clock()}, ("tv", "host"))
+        elif t == "video_pairs":
+            await self.on_video_pairs(msg.get("items") or [])
         elif t == "stopped":
             np = self.engine.now_playing
             if np:
                 np.is_playing = False
                 self.notify()
+
+    async def on_video_pairs(self, items: list[dict[str, Any]]) -> None:
+        """Pear's signed-in queue told us which official video YTM pairs with each song."""
+        for it in items[:100]:
+            vid = it.get("video_id") if isinstance(it, dict) else None
+            if not vid or not isinstance(it.get("mv_id"), str):
+                continue
+            new = self.video_pairs.get(vid) != it
+            self.video_pairs[vid] = it
+            if len(self.video_pairs) > 1000:
+                self.video_pairs.pop(next(iter(self.video_pairs)))
+            cached = self.media_cache.get(vid)
+            if new and cached and self.resolver and (cached.get("video") or {}).get("source") != "ytm_pair":
+                # Media was looked up before the pair was known: upgrade it (and the TV, if it's playing).
+                self._spawn(self._upgrade_video(vid))
+
+    async def _upgrade_video(self, vid: str) -> None:
+        pair = self.video_pairs.get(vid)
+        cached = self.media_cache.get(vid)
+        if not pair or not cached or not self.resolver:
+            return
+        try:
+            video = await self.resolver.paired_video(pair)
+        except Exception:  # noqa: BLE001
+            return
+        if not video:
+            return
+        cached["video"] = video
+        np = self.engine.now_playing
+        if np and np.track.video_id == vid:
+            self.media = cached
+            if self.emit:
+                await self.emit({"type": "media", "media": cached})
 
     async def on_track(self, msg: dict[str, Any]) -> None:
         vid = msg.get("video_id")
@@ -271,8 +307,7 @@ class Conductor:
         if media is None:
             media = {"video_id": vid, "lyrics": None, "video": None, "ready": False}
             lyr_task = self.lyrics.get(track) if self.lyrics else None
-            vid_task = (self.resolver.find_music_video(track, self.video_hints.get(vid))
-                        if self.resolver else None)
+            vid_task = self._find_video(track) if self.resolver else None
             results = await asyncio.gather(
                 lyr_task if lyr_task else asyncio.sleep(0, result=None),
                 vid_task if vid_task else asyncio.sleep(0, result=None),
@@ -282,6 +317,8 @@ class Conductor:
             media["video"] = results[1] if not isinstance(results[1], Exception) else None
             media["ready"] = True
             self.media_cache[vid] = media
+            if vid in self.video_pairs and (media["video"] or {}).get("source") != "ytm_pair":
+                self._spawn(self._upgrade_video(vid))  # the pair arrived while we were looking
             if len(self.media_cache) > 200:
                 self.media_cache.pop(next(iter(self.media_cache)))
         np = self.engine.now_playing
@@ -289,6 +326,14 @@ class Conductor:
             self.media = media
             if self.emit:
                 await self.emit({"type": "media", "media": media})
+
+    async def _find_video(self, track: Track) -> dict[str, Any] | None:
+        pair = self.video_pairs.get(track.video_id)
+        if pair:
+            video = await self.resolver.paired_video(pair)
+            if video:
+                return video
+        return await self.resolver.find_music_video(track, self.video_hints.get(track.video_id))
 
     def current_media(self) -> dict[str, Any] | None:
         np = self.engine.now_playing

@@ -57,6 +57,46 @@ def queue_video_ids(queue: dict[str, Any]) -> tuple[list[str], int]:
     return ids, sel
 
 
+def _len_seconds(text: str | None) -> int:
+    try:
+        n = 0
+        for part in (text or "").split(":"):
+            n = n * 60 + int(part)
+        return n
+    except ValueError:
+        return 0
+
+
+def queue_counterparts(queue: dict[str, Any]) -> list[dict[str, Any]]:
+    """YouTube Music's own song <-> official video pairs from the (signed-in) queue.
+
+    Each wrapper item carries the counterpart video plus a segmentMap saying which part of the
+    song lines up with which part of the video, the same data YTM uses for its Song/Video toggle.
+    """
+    out = []
+    for item in queue.get("items") or []:
+        w = item.get("playlistPanelVideoWrapperRenderer")
+        if not w:
+            continue
+        prim = (w.get("primaryRenderer") or {}).get("playlistPanelVideoRenderer") or {}
+        for cp in w.get("counterpart") or []:
+            cv = (cp.get("counterpartRenderer") or {}).get("playlistPanelVideoRenderer") or {}
+            segs = []
+            for seg in (cp.get("segmentMap") or {}).get("segment") or []:
+                try:
+                    segs.append([int(seg["primaryVideoStartTimeMilliseconds"]) / 1000,
+                                 int(seg["counterpartVideoStartTimeMilliseconds"]) / 1000,
+                                 int(seg["durationMilliseconds"]) / 1000])
+                except (KeyError, ValueError, TypeError):
+                    continue
+            if prim.get("videoId") and cv.get("videoId") and segs:
+                out.append({"video_id": prim["videoId"], "mv_id": cv["videoId"],
+                            "mv_duration": _len_seconds(((cv.get("lengthText") or {}).get("runs") or [{}])[0].get("text")),
+                            "segments": segs})
+            break
+    return out
+
+
 class PearPlayer:
     name = "pear"
 
@@ -71,6 +111,8 @@ class PearPlayer:
         self._pos_at = time.time()
         self._changed = asyncio.Event()
         self._last_video: str | None = None
+        self._emit: Emit | None = None
+        self._pairs_task: asyncio.Task | None = None
 
     # ----------------------------------------------------------- auth/http
     async def _auth(self) -> None:
@@ -144,6 +186,7 @@ class PearPlayer:
             self._last_video = tr["video_id"]
             self._changed.set()
             await emit(tr)
+            self._send_pairs_soon(emit)
         elif t == "PLAYER_STATE_CHANGED":
             if self._track:
                 self._track["is_playing"] = bool(m.get("isPlaying"))
@@ -160,6 +203,25 @@ class PearPlayer:
                 await emit({"type": "position", "position": pos, "is_playing": self._track.get("is_playing", True),
                             "seeked": jumped})
 
+    def _send_pairs_soon(self, emit: Emit, delay: float = 1.5) -> None:
+        """Read the queue shortly after it changes and pass any new song/video pairs on."""
+        if self._pairs_task and not self._pairs_task.done():
+            return
+
+        async def go() -> None:
+            await asyncio.sleep(delay)
+            try:
+                r = await self._req("GET", "/queue")
+                pairs = queue_counterparts(r.json() if r.status_code == 200 else {})
+            except Exception as e:  # noqa: BLE001 - optional extra; never break playback
+                log.debug("queue read for video pairs failed: %s", e)
+                return
+            if pairs:  # sent whole each time: the server may have restarted and forgotten them
+                await emit({"type": "video_pairs", "items": pairs[:80]})
+
+        self._emit = emit
+        self._pairs_task = asyncio.create_task(go())
+
     # ----------------------------------------------------------- commands
     async def _wait_for_video(self, video_id: str, timeout: float) -> bool:
         end = time.time() + timeout
@@ -175,6 +237,8 @@ class PearPlayer:
 
     async def queue_next(self, video_id: str, **meta: Any) -> None:
         await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
+        if getattr(self, "_emit", None):
+            self._send_pairs_soon(self._emit)
 
     async def play_now(self, video_id: str, **meta: Any) -> None:
         r = await self._req("GET", "/song")

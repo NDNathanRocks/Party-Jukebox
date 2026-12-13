@@ -78,3 +78,13 @@ These are the calls made while building overnight (Dec 13), each with the reason
 - **Christmas auto-filtering:** the spec said not to block songs on a guess.
 - **Accounts or a database:** not needed for one night, and the snapshot covers restarts.
 - **Custom domain:** the default `*.onrender.com` address is on the QR code.
+
+## TV video: use YouTube Music's own song/video pairs (added Dec 13)
+Party test showed the TV mostly fell back to art: the search-based video finder only accepted videos within
+2 s of the song's length, and official videos often have a longer intro or ending, so most were rejected.
+Pear's signed-in queue carries, for each song, the official video YouTube Music pairs with it plus a
+`segmentMap` (which part of the song lines up with which part of the video; the data behind YTM's Song/Video
+toggle). The agent now reads the queue after each song change or hand-off and sends these pairs to the server
+(`video_pairs`), which prefers them over its own search, and the TV maps the song position through the map.
+Search stays as the fallback for songs without a pair. Anonymous ytmusicapi calls don't return these pairs,
+which is why it has to come from Pear.
