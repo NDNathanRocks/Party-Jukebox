@@ -178,14 +178,14 @@ class PearPlayer:
 
     async def play_now(self, video_id: str, **meta: Any) -> None:
         r = await self._req("GET", "/song")
+        # Verified against Pear 3.12: INSERT_AT_END lands past the loaded part of a long
+        # queue, so always insert right after the current item.
+        await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
+        await asyncio.sleep(0.8)
         if r.status_code == 204:
-            # Fresh player with nothing loaded: add to queue then jump to it.
-            await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AT_END"})
-            await asyncio.sleep(1.0)
+            # Fresh player with nothing loaded: jump to the inserted item by index.
             await self._jump_to(video_id)
         else:
-            await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
-            await asyncio.sleep(0.7)
             await self._req("POST", "/next")
         if not await self._wait_for_video(video_id, 6):
             log.warning("play_now: %s didn't start via next; jumping by index", video_id)

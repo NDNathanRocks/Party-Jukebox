@@ -79,7 +79,7 @@ export function VideoLayer({
         player.current = new YT.Player(el, {
           width: "100%",
           height: "100%",
-          playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, rel: 0, playsinline: 1 },
+          playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, cc_load_policy: 0, cc_lang_pref: "zz", modestbranding: 1, rel: 0, playsinline: 1 },
           events: {
             onReady: () => {
               ready.current = true;
@@ -164,6 +164,14 @@ export function VideoLayer({
           p.setPlaybackRate(drift > 0 ? 0.75 : 1.25);
         } else if (p.getPlaybackRate() !== 1) {
           p.setPlaybackRate(1);
+        }
+      }
+      if (state === 1) {
+        try {
+          p.unloadModule?.("captions"); // never show YouTube captions on top of our lyrics
+          p.unloadModule?.("cc");
+        } catch {
+          /* ignore */
         }
       }
       const healthy = state === 1 && durOk && Math.abs(drift) < 0.5 && target < video.duration - 1;

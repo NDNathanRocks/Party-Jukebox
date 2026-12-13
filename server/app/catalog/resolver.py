@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections import OrderedDict
 from typing import Any, Callable
@@ -17,6 +18,11 @@ from .links import LinkRef, find_link, parse_url
 from .matcher import Candidate, MatchResult, SourceTrack, choose
 
 log = logging.getLogger(__name__)
+
+NOT_A_REAL_VIDEO = re.compile(
+    r"\blyric|\bletra|traduc|legenda|subtitul|\bsub espa|\bkaraoke|\bcover\b|\blive\b|\baudio\b|"
+    r"visuali[sz]er|instrumental|\b8d\b|slowed|sped up|reaction|tutorial|\bfan ?made\b|\bremix\b"
+)
 
 
 class TTLCache:
@@ -246,9 +252,15 @@ class Resolver:
                 ts = similarity(want_t, core_title(c.track.title))
                 as_ = similarity(want_a, primary_artist(c.track.artist)) if c.track.artist else 0
                 if ts >= 0.75 and as_ >= 0.7:
-                    scored.append((abs(c.track.duration - track.duration), c.track.video_id))
+                    t = fold(c.track.title)
+                    # Fan uploads get mislabelled as official videos: lyric videos, translations,
+                    # covers, live cuts. Their burned-in text clashes with our lyrics.
+                    penalty = 10 if NOT_A_REAL_VIDEO.search(t) else 0
+                    penalty += 0 if as_ >= 0.9 else 2
+                    penalty -= 1 if "official video" in t or "official music video" in t else 0
+                    scored.append((penalty, abs(c.track.duration - track.duration), c.track.video_id))
             scored.sort()
-            ids += [v for _, v in scored[:3]]
+            ids += [v for p, _, v in scored[:4] if p < 10]
             for vid in ids:
                 try:
                     vi = await self._cat("get_video", vid, cache_key=("vi", vid))
@@ -256,6 +268,12 @@ class Resolver:
                     continue
                 if not vi or not vi.playable_in_embed:
                     continue
+                if vid != hint and NOT_A_REAL_VIDEO.search(fold(vi.title)):
+                    continue
+                channel = fold(vi.artist)
+                if vid != hint and not (similarity(want_a, primary_artist(vi.artist)) >= 0.8 or "vevo" in channel
+                                        or (want_a and want_a in channel)):
+                    continue  # not uploaded by the artist (or their label's Vevo channel)
                 diff = abs(vi.duration - track.duration) if track.duration else 99
                 best = {"video_id": vi.video_id, "duration": vi.duration, "synced": diff <= 2, "offset": 0.0,
                         "duration_diff": diff}

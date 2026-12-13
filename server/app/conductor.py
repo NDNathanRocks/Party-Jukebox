@@ -126,14 +126,15 @@ class Conductor:
         )
         if self.handed == vid:
             self.handed = None
+        prev_source = np.source if np else None
         np = self.engine.track_started(track)
         np.position = float(msg.get("position") or 0)
         np.is_playing = bool(msg.get("is_playing", True))
         self.stopped_since = None
-        self.external_since = self.clock() if np.source == "external" else None
-        if self.handed and self.handed != vid:
-            # We had handed something else; it is still in the player's queue after this one.
-            pass
+        # Only YouTube's autoplay sneaking in after one of *our* songs gets replaced;
+        # a song the host starts by hand in Pear is left to finish.
+        self.external_since = (self.clock() if np.source == "external" and prev_source in ("guest", "filler")
+                               else None)
         self.notify()
         self._spawn(self._load_media(np.track))
         if np.source == "guest" and self.emit:
@@ -202,7 +203,8 @@ class Conductor:
             self.last_cmd_at = self.clock()
             self._spawn(self._load_media(track, prefetch=True))
             try:
-                rep = await self.link.command(action, video_id=track.video_id, title=track.title,
+                rep = await self.link.command(action, timeout=20 if action == "play_now" else 8,
+                                              video_id=track.video_id, title=track.title,
                                               artist=track.artist, duration=track.duration,
                                               thumbnail=track.thumbnail)
             except Exception as e:  # noqa: BLE001
