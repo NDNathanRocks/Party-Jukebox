@@ -217,7 +217,9 @@ class Conductor:
                 self._release_handed(track.video_id)
                 self.notify()
                 return False
-            self.handed = track.video_id
+            np = self.engine.now_playing
+            # The player may report the track start before the ack arrives.
+            self.handed = None if (np and np.track.video_id == track.video_id) else track.video_id
             self.handed_at = self.clock()
             self.last_error = ""
             self.notify()
