@@ -498,6 +498,8 @@ class PartyEngine:
                 "adds_paused": self.rules.adds_paused,
                 "tv_mode": self.rules.tv_mode,
                 "lyrics_size": self.rules.lyrics_size,
+                "lyrics_offset": self.rules.lyrics_offset,
+                "video_offset": self.rules.video_offset,
             },
             "active_guests": len(active),
             "fallback": {"show": self.show_fallback, "url": self.fallback_url if self.show_fallback else ""},

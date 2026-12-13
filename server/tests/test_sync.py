@@ -85,3 +85,12 @@ def test_youtube_music_lyrics_preferred_then_lrclib():
 
     res2 = asyncio.run(NoLRC(ytm=FakeYTM(None)).get(t))
     assert res2["source"] == "lrclib" and res2["synced"][0]["t"] == 17.81
+
+
+def test_offsets_reach_the_tv_state():
+    from app.engine import PartyEngine
+
+    e = PartyEngine()
+    e.rules.update({"lyrics_offset": 0.25, "video_offset": -0.5})
+    rules = e.public_state(None)["rules"]
+    assert rules["lyrics_offset"] == 0.25 and rules["video_offset"] == -0.5
