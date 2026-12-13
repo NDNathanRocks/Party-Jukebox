@@ -1,0 +1,80 @@
+# Decisions
+
+These are the calls made while building overnight (Dec 13), each with the reasoning. Anything here can be changed.
+
+## Hosting and cost
+
+- **Render, free web service, Docker runtime. Cost: $0.** You asked for no paid items. Render runs one long-lived process with real WebSockets and deploys on every push to `main`. Vercel was ruled out because its serverless model doesn't fit long-lived WebSockets. Fly needs a card and a CLI login.
+- **Free-tier sleeping:** Render's free tier spins down after 15 minutes with no inbound traffic, and the next visitor then waits about 50 seconds. Two things prevent that:
+  1. The home agent sends `GET /healthz` every 4 minutes and holds a WebSocket open, so **the server stays awake while the agent runs**. Start the agent (or let it auto-start) a while before guests arrive.
+  2. The launch checklist has you open the TV page early, which also warms the server.
+- **Free-tier hours:** 750 instance-hours a month. One service running 24/7 in December uses 744, so it fits. If another free service in the workspace also stays awake all month, stop the agent when there's no party.
+- **No disk on the free tier, so restarts are survivable instead:** every few seconds the server pushes a full snapshot of the party (guests, queue, votes, rules, history, filler) to the agent, which writes it to `agent/state/snapshot.json`. If the server restarts or redeploys, it comes back empty, the agent reconnects and offers the snapshot, and the server restores it. Guests keep their identity because it's stored on their phone. The simulation tests this.
+- **Single process, in-memory state.** For 25 guests this is simpler and faster than a database, and the snapshot covers durability. Don't scale the service past 1 instance.
+
+## Playback (Pear Desktop)
+
+- Endpoints come from Pear's source (`src/plugins/api-server`, v3.12.1). They're listed at the top of `agent/jukebox_agent/players/pear.py`.
+- **One song ahead:** 12 seconds before the current song ends, the server's *conductor* takes the top of the vote-ordered queue, locks it (shown as "Up next" and no longer votable), and sends `POST /api/v1/queue {insertPosition: INSERT_AFTER_CURRENT_VIDEO}`. Pear then plays it natively when the current song ends, so the transition is gapless and votes decide right up to the last moment.
+- **Verified against your running Pear tonight:** with a long queue, `INSERT_AT_END` lands beyond the part of the queue Pear has loaded and can't be jumped to. So "play now" always inserts after the current song, then calls `next`, or jumps by index if nothing is loaded yet.
+- **Autoplay protection:** if YouTube's autoplay sneaks in after one of our songs (because a hand-off was missed), the conductor replaces it with the guest queue within about 3 seconds. A song you start yourself in Pear is left to finish.
+- **Pausing:** if you pause, from the host screen or in Pear, the conductor stops advancing until you press Play.
+- **Offline autopilot:** the server keeps the agent told what should play next. If the internet drops near the end of a song, the agent queues that song into Pear itself, so the music never stops and autoplay never takes over. When the connection returns, the server recognises the song and takes over again.
+- **Player or agent disconnects:** a hand-off that might not have landed goes back into the queue (pinned to the top), so nothing is lost. The TV and host screens show the status, the guest page shows "your songs are safe", and everything reconnects on its own with backoff.
+
+## Party rules (all changeable live from /host)
+
+- **5 songs waiting per person.** A song stops counting once it starts playing.
+- **Ordering:** score (up minus down), ties to the earlier add, host pins on top.
+- **Fairness:** within the top 5, one person can hold at most 2 spots, and the same person never gets two spots in a row while someone else has a song waiting. Nothing is ever dropped, only reordered.
+- **Vote to skip:** "active recently" means anyone who joined, voted, added, or had the page open (a WebSocket ping every 15 seconds) in the last 10 minutes. The song skips when votes exceed 50% of active guests: 3 of 4, or 4 of 6.
+- **Duplicates:** blocked by video id *and* by normalised title + primary artist, so a "Remastered" re-upload still counts as a duplicate. "Played recently" means the last 90 minutes. Filler songs don't block guest requests.
+- **Christmas-only:** shows a banner on the TV and phones, and gives festive songs a little tree badge. It never blocks songs.
+- **Ban:** removes the guest's songs and votes, and blocks them by their device identity. Someone determined could rejoin by clearing site data. That's acceptable for a house party.
+- **Downvotes** are on by default, and there's a switch for them.
+
+## Adding music
+
+- **Search** uses YouTube Music song results through `ytmusicapi` with no account. It falls back to video results when a song search finds almost nothing.
+- **Spotify links** are read through the official Web API when keys are set (it gives ISRC codes, which are searched directly), otherwise through Spotify's public embed page, which needs no key. Since late 2024, Spotify's API blocks new apps from reading Spotify-owned playlists, but the embed page still works for them. Both are used, in that order.
+- **Matching** scores candidates on title, artist, duration and type, preferring official audio. It penalises live, remix, karaoke, cover, sped-up and lyric uploads unless the source has them too. When the matcher isn't confident (`server/app/catalog/matcher.py`), the guest sees the top candidates to pick from. Live report: right song 94%, auto-pick precision 98.7%. Most of the misses are "Spotify Singles" recordings that exist only on Spotify.
+- **YouTube music video links** are mapped to the official audio track when that can be done confidently, and the video is remembered for the TV.
+- **Playlists:** the guest picks songs from the list, and the per-person limit still applies. Spotify playlist songs are matched only when picked, which keeps it fast.
+- **Sharing:**
+  - On Android, the guest page is an installable PWA with a Web Share Target, so "Share → Party Jukebox" works from Spotify and YouTube.
+  - On iOS, which doesn't support share targets, there's a big **Paste link** button. iOS shows its paste bubble, so it's one tap. Pasting into the box also resolves immediately.
+  - If clipboard permission is already granted (some Android setups), a copied link is offered automatically.
+- **Filler** defaults to Spotify's "Christmas Hits", shuffled, and its songs are matched in the background at startup. You can change it from `/host`.
+- **Search fallback:** if YouTube ever throttles Render's datacenter IP, the server asks the home agent to run the lookup from your home connection. It's the same interface, so it switches automatically.
+
+## TV: video and lyrics
+
+- **Video:**
+  - The video plays only when it's an official music video whose length is within 2 seconds of the audio track, from the artist's own or Vevo channel.
+  - Uploads whose title marks them as lyric, translation, cover, live, instrumental or visualizer videos are rejected (a fan lyric video slipped through tonight before this rule).
+  - Anything else shows ambient visuals made from blurred album art. This is deliberate: no out-of-sync lips.
+- **Sync:**
+  - The TV computes the audio position from the player's reports plus a clock offset to the server, measured over the WebSocket.
+  - Every 250 ms it corrects drift: playback-rate nudges for small drift (0.12–0.7 s), a seek beyond that.
+  - An ad or a wrong cut shows up as a duration mismatch; the video hides, and after about 25 seconds it gives up for that song.
+  - Embed errors (101/150) fall back to album art immediately. YouTube captions are forced off.
+- **Lyrics:**
+  - LRCLIB (free, no key). Accepted only when title, primary artist and duration (±3 s) all match, so the wrong song's lyrics never show.
+  - Word-by-word highlighting where LRCLIB has enhanced LRC data, otherwise line-by-line.
+  - Plain (unsynced) lyrics scroll slowly. With no lyrics, the area stays empty.
+  - No second lyrics source was added; the free alternatives are scraped and fragile.
+- **Modes** (from `/host`): Video + lyrics (default), Lyrics only (big karaoke), Video only, Party info (big QR + queue). Lyrics size: S, M, L, XL.
+
+## Security and abuse
+
+- Secrets live only in Render env vars and in git-ignored `.env.local` / `agent/agent.env`. **The GitHub repo is public**, so that matters, and it was checked before pushing.
+- **Host:** the PIN `mistletoe` is case-insensitive and gets a signed token that lasts 3 days. PIN attempts are rate-limited per IP.
+- **Agent:** a 256-bit bearer token over `wss://`. Pear's API is only called on `localhost`.
+- **Rate limits** per guest and per IP: adds 8 a minute, searches 40, resolves 20, votes 90, joins 6 per IP. On top of that, a 300-song queue cap and input length limits on every field.
+- Guests can only act through server-resolved song refs; the client can't inject arbitrary titles. Guest ids are secret and never shown to other guests.
+
+## Things I left out, and why
+
+- **Christmas auto-filtering:** the spec said not to block songs on a guess.
+- **Accounts or a database:** not needed for one night, and the snapshot covers restarts.
+- **Custom domain:** the default `*.onrender.com` address is on the QR code.
