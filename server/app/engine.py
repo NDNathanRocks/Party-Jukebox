@@ -425,7 +425,7 @@ class PartyEngine:
         g = self.guests.get(guest_id)
         return g.name if g else None
 
-    def item_view(self, q: QueueItem, viewer: str | None = None) -> dict[str, Any]:
+    def item_view(self, q: QueueItem, viewer: str | None = None, host: bool = False) -> dict[str, Any]:
         t = q.track
         d = {
             "id": q.id,
@@ -435,27 +435,28 @@ class PartyEngine:
             "duration": t.duration,
             "thumbnail": t.thumbnail,
             "added_by": self.guest_name(q.guest_id),
-            "guest_id": q.guest_id,
             "score": q.score,
             "up": len(q.up),
             "down": len(q.down),
             "pinned": q.pinned_at is not None,
             "festive": looks_christmassy(t.title, t.album),
         }
+        if host:
+            d["guest_id"] = q.guest_id
         if viewer:
             d["my_vote"] = 1 if viewer in q.up else (-1 if viewer in q.down else 0)
             d["mine"] = q.guest_id == viewer
         return d
 
-    def public_state(self, viewer: str | None = None) -> dict[str, Any]:
+    def public_state(self, viewer: str | None = None, host: bool = False) -> dict[str, Any]:
         np = self.now_playing
         active = self.active_guest_ids()
         up_next: list[dict[str, Any]] = []
         if self.locked_next:
-            v = self.item_view(self.locked_next, viewer)
+            v = self.item_view(self.locked_next, viewer, host)
             v["locked"] = True
             up_next.append(v)
-        up_next += [self.item_view(q, viewer) for q in self.ordered_queue()]
+        up_next += [self.item_view(q, viewer, host) for q in self.ordered_queue()]
         if not up_next and self.locked_filler:
             t = self.locked_filler
             up_next.append({"id": "filler", "video_id": t.video_id, "title": t.title, "artist": t.artist,

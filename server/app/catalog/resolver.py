@@ -1,0 +1,264 @@
+"""High-level, async music lookups used by the API: search, links, playlists, TV video.
+
+Wraps the blocking catalogue backends with thread offloading, timeouts and a TTL cache.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import OrderedDict
+from typing import Any, Callable
+
+from ..models import Track
+from ..textnorm import core_title, fold, primary_artist, similarity
+from .base import MusicCatalog, SpotifySource, VideoInfo
+from .links import LinkRef, find_link, parse_url
+from .matcher import Candidate, MatchResult, SourceTrack, choose
+
+log = logging.getLogger(__name__)
+
+
+class TTLCache:
+    def __init__(self, maxsize: int = 2000, ttl: float = 3600):
+        self.maxsize, self.ttl = maxsize, ttl
+        self._d: OrderedDict[Any, tuple[float, Any]] = OrderedDict()
+
+    def get(self, key: Any) -> Any:
+        v = self._d.get(key)
+        if not v:
+            return None
+        if v[0] < time.time():
+            self._d.pop(key, None)
+            return None
+        self._d.move_to_end(key)
+        return v[1]
+
+    def set(self, key: Any, value: Any, ttl: float | None = None) -> None:
+        self._d[key] = (time.time() + (ttl or self.ttl), value)
+        self._d.move_to_end(key)
+        while len(self._d) > self.maxsize:
+            self._d.popitem(last=False)
+
+
+class LookupError_(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def track_view(t: Track, ref: str | None = None) -> dict[str, Any]:
+    d = t.to_dict()
+    d["ref"] = ref or f"yt:{t.video_id}"
+    return d
+
+
+def source_view(s: SourceTrack) -> dict[str, Any]:
+    return {"ref": f"sp:{s.source_id}", "title": s.title, "artist": s.artist, "duration": s.duration,
+            "video_id": None, "thumbnail": None}
+
+
+class Resolver:
+    def __init__(self, catalog: MusicCatalog, spotify: SpotifySource, timeout: float = 12.0,
+                 fallback_catalog: Callable[[], MusicCatalog | None] | None = None):
+        self.catalog = catalog
+        self.spotify = spotify
+        self.timeout = timeout
+        self.fallback_catalog = fallback_catalog
+        self.cache = TTLCache()
+        self.tracks = TTLCache(maxsize=5000, ttl=6 * 3600)  # video_id -> Track seen in results
+
+    async def _run(self, fn: Callable, *args, cache_key: Any = None, ttl: float | None = None) -> Any:
+        if cache_key is not None:
+            hit = self.cache.get(cache_key)
+            if hit is not None:
+                return hit
+        try:
+            res = await asyncio.wait_for(asyncio.to_thread(fn, *args), self.timeout)
+        except Exception as e:  # noqa: BLE001
+            log.warning("lookup %s%s failed: %r", getattr(fn, "__name__", fn), args[:1], e)
+            raise
+        if cache_key is not None and res is not None:
+            self.cache.set(cache_key, res, ttl)
+        return res
+
+    async def _cat(self, method: str, *args, cache_key: Any = None) -> Any:
+        """Call the catalogue; on failure try the fallback (the home agent's catalogue)."""
+        try:
+            return await self._run(getattr(self.catalog, method), *args, cache_key=cache_key)
+        except Exception:
+            fb = self.fallback_catalog() if self.fallback_catalog else None
+            if not fb:
+                raise LookupError_("catalog_down", "Search is having a moment. Try again in a few seconds.")
+            try:
+                return await self._run(getattr(fb, method), *args, cache_key=cache_key)
+            except Exception:
+                raise LookupError_("catalog_down", "Search is having a moment. Try again in a few seconds.")
+
+    def _remember(self, tracks: list[Track]) -> None:
+        for t in tracks:
+            self.tracks.set(t.video_id, t)
+
+    # ----------------------------------------------------------------- search
+    async def search(self, query: str, limit: int = 12) -> list[Track]:
+        query = " ".join(query.split())[:100]
+        if not query:
+            return []
+        songs: list[Candidate] = await self._cat("search_songs", query, limit, cache_key=("s", fold(query)))
+        out = [c.track for c in songs]
+        if len(out) < 4:
+            vids: list[Candidate] = await self._cat("search_videos", query, 6, cache_key=("v", fold(query)))
+            out += [c.track for c in vids if c.track.video_id not in {t.video_id for t in out}]
+        self._remember(out)
+        return out[:limit]
+
+    # ----------------------------------------------------------------- links
+    async def resolve_text(self, text: str) -> dict[str, Any] | None:
+        ref = find_link(text)
+        if not ref:
+            return None
+        if ref.kind == "spotify_short":
+            full = await self._run(self.spotify.expand_short_link, ref.id, cache_key=("short", ref.id))
+            ref = parse_url(full) if full else None
+            if not ref:
+                raise LookupError_("bad_link", "Couldn't open that Spotify link. Try 'Copy link' again in Spotify.")
+        return await self.resolve_ref_link(ref)
+
+    async def resolve_ref_link(self, ref: LinkRef) -> dict[str, Any]:
+        if ref.kind == "spotify_track":
+            src = await self._run(self.spotify.get_track, ref.id, cache_key=("sp", ref.id))
+            if not src:
+                raise LookupError_("not_found", "Couldn't find that Spotify song. Is the link complete?")
+            return await self._match_view(src)
+        if ref.kind in ("spotify_playlist", "spotify_album"):
+            kind = ref.kind.split("_")[1]
+            pl = await self._run(self.spotify.get_collection, kind, ref.id, cache_key=("spc", kind, ref.id))
+            if not pl or not pl.tracks:
+                raise LookupError_("not_found", "Couldn't read that playlist. It may be private.")
+            for s in pl.tracks:
+                if s.source_id:
+                    self.cache.set(("sp", s.source_id), s)
+            return {"kind": "playlist", "name": pl.name, "items": [source_view(s) for s in pl.tracks[:200]]}
+        if ref.kind == "yt_video":
+            t, alt = await self._from_video(ref.id)
+            return {"kind": "track", "track": track_view(t), "video_hint": alt}
+        if ref.kind in ("yt_playlist", "yt_album"):
+            pl = await self._cat("get_playlist", ref.id, 200, cache_key=("pl", ref.id))
+            if not pl or not pl.tracks:
+                raise LookupError_("not_found", "Couldn't read that playlist. It may be private.")
+            self._remember(pl.tracks)
+            return {"kind": "playlist", "name": pl.name, "items": [track_view(t) for t in pl.tracks]}
+        raise LookupError_("bad_link", "That link isn't a song or playlist we can play.")
+
+    async def _match_view(self, src: SourceTrack) -> dict[str, Any]:
+        m = await self.match_source(src)
+        if m.best and m.confident:
+            return {"kind": "track", "track": track_view(m.best.track),
+                    "source": {"title": src.title, "artist": src.artist, "duration": src.duration}}
+        if not m.candidates:
+            raise LookupError_("no_match", f"Couldn't find \"{src.title}\" on YouTube Music. Try searching for it instead.")
+        return {"kind": "choose", "source": {"title": src.title, "artist": src.artist, "duration": src.duration},
+                "candidates": [track_view(c.track) for c in m.candidates]}
+
+    async def match_source(self, src: SourceTrack) -> MatchResult:
+        q = f"{core_title(src.title)} {primary_artist(src.artist)}"
+        cands: list[Candidate] = list(await self._cat("search_songs", q, 10, cache_key=("s", fold(q))))
+        if src.isrc:
+            try:
+                cands += await self._cat("search_songs", src.isrc, 5, cache_key=("s", src.isrc))
+            except LookupError_:
+                pass
+        result = choose(src, cands)
+        if not result.confident:
+            # Some songs only exist as music videos, or the song search missed. Widen.
+            q2 = f"{src.title} {src.artist}"
+            try:
+                cands += await self._cat("search_videos", q2, 8, cache_key=("v", fold(q2)))
+                cands += await self._cat("search_songs", q2, 10, cache_key=("s", fold(q2)))
+            except LookupError_:
+                pass
+            result = choose(src, cands)
+        self._remember([c.track for c in cands])
+        return result
+
+    async def _from_video(self, video_id: str) -> tuple[Track, str | None]:
+        """A YouTube video id -> the track to play (prefer official audio) + optional video id for the TV."""
+        info: VideoInfo | None = await self._cat("get_video", video_id, cache_key=("vi", video_id))
+        if not info:
+            raise LookupError_("not_found", "That video isn't available.")
+        as_track = Track(info.video_id, info.title, info.artist, info.duration, thumbnail=info.thumbnail)
+        if info.video_type == "MUSIC_VIDEO_TYPE_OMV":
+            # Map the music video to its audio track so the TV can show the video while audio is clean.
+            src = SourceTrack(title=info.title, artists=[info.artist], duration=info.duration)
+            try:
+                m = await self.match_source(src)
+            except LookupError_:
+                m = None
+            if m and m.best and m.confident and m.best.video_type == "MUSIC_VIDEO_TYPE_ATV":
+                self._remember([m.best.track])
+                return m.best.track, info.video_id
+        self._remember([as_track])
+        return as_track, None
+
+    async def resolve_ref(self, ref: str) -> dict[str, Any]:
+        """Turn a ref picked by a guest ("yt:<id>" or "sp:<id>") into a track or a choice."""
+        if ref.startswith("yt:"):
+            vid = ref[3:]
+            known = self.tracks.get(vid)
+            if known:
+                return {"kind": "track", "track": track_view(known)}
+            t, alt = await self._from_video(vid)
+            return {"kind": "track", "track": track_view(t), "video_hint": alt}
+        if ref.startswith("sp:"):
+            return await self.resolve_ref_link(LinkRef("spotify_track", ref[3:]))
+        raise LookupError_("bad_ref", "Something went wrong picking that song.")
+
+    def known_track(self, video_id: str) -> Track | None:
+        return self.tracks.get(video_id)
+
+    # -------------------------------------------------------- TV music video
+    async def find_music_video(self, track: Track, hint: str | None = None) -> dict[str, Any] | None:
+        """Find an embeddable official video for the TV. ``synced`` says whether it lines up with the audio."""
+        key = ("mv", track.video_id)
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached or None
+        best: dict[str, Any] | None = None
+        try:
+            info = await self._cat("get_video", track.video_id, cache_key=("vi", track.video_id))
+        except LookupError_:
+            info = None
+        if info and info.video_type in ("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC") and info.playable_in_embed:
+            # The track itself is a video: perfectly synced by definition.
+            best = {"video_id": info.video_id, "duration": info.duration, "synced": True, "offset": 0.0}
+        else:
+            ids: list[str] = [hint] if hint else []
+            try:
+                vids = await self._cat("search_videos", f"{track.artist} {track.title}", 10,
+                                       cache_key=("v", fold(f"{track.artist} {track.title}")))
+            except LookupError_:
+                vids = []
+            want_t, want_a = core_title(track.title), primary_artist(track.artist)
+            scored = []
+            for c in vids:
+                if c.video_type != "MUSIC_VIDEO_TYPE_OMV":
+                    continue
+                ts = similarity(want_t, core_title(c.track.title))
+                as_ = similarity(want_a, primary_artist(c.track.artist)) if c.track.artist else 0
+                if ts >= 0.75 and as_ >= 0.7:
+                    scored.append((abs(c.track.duration - track.duration), c.track.video_id))
+            scored.sort()
+            ids += [v for _, v in scored[:3]]
+            for vid in ids:
+                try:
+                    vi = await self._cat("get_video", vid, cache_key=("vi", vid))
+                except LookupError_:
+                    continue
+                if not vi or not vi.playable_in_embed:
+                    continue
+                diff = abs(vi.duration - track.duration) if track.duration else 99
+                best = {"video_id": vi.video_id, "duration": vi.duration, "synced": diff <= 2, "offset": 0.0,
+                        "duration_diff": diff}
+                break
+        self.cache.set(key, best or {}, 6 * 3600)
+        return best

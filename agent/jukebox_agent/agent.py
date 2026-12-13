@@ -1,0 +1,209 @@
+"""The home agent: connects out to the cloud server and drives the local player.
+
+* Authenticated with a bearer token (AGENT_TOKEN), over wss://.
+* Reconnects forever with backoff; the player connection is independent.
+* Keeps the free-tier server awake with a light HTTP ping.
+* Stores the server's party snapshots on disk and offers them back after a
+  server restart, so the queue survives.
+* Can run catalogue lookups for the server from this (residential) IP.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import random
+import sys
+import time
+from dataclasses import asdict, is_dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import websockets
+
+from .players.base import Player, PlayerError
+
+log = logging.getLogger("agent")
+VERSION = "1.0.0"
+
+
+def _jsonable(x: Any) -> Any:
+    if is_dataclass(x):
+        return _jsonable(asdict(x))
+    if isinstance(x, dict):
+        return {k: _jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    return x
+
+
+class Agent:
+    def __init__(self, server_url: str, token: str, player: Player, state_dir: Path,
+                 keepalive_seconds: float = 240, catalog: Any = None):
+        self.server = server_url.rstrip("/")
+        self.ws_url = self.server.replace("https://", "wss://").replace("http://", "ws://") + "/ws/agent"
+        self.token = token
+        self.player = player
+        self.state_dir = state_dir
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.snapshot_file = self.state_dir / "snapshot.json"
+        self.keepalive = keepalive_seconds
+        self.catalog = catalog
+        self.ws: Any = None
+        self.server_connected = False
+        self._send_lock = asyncio.Lock()
+        self._stop = asyncio.Event()
+
+    # ---------------------------------------------------------------- I/O
+    async def emit(self, msg: dict[str, Any]) -> None:
+        """Called by the player for every event; forwarded if the server is connected."""
+        ws = self.ws
+        if ws is None:
+            return
+        try:
+            async with self._send_lock:
+                await ws.send(json.dumps(msg))
+        except Exception:  # noqa: BLE001 - connection loop will notice and reconnect
+            pass
+
+    def load_snapshot(self) -> dict[str, Any] | None:
+        try:
+            if self.snapshot_file.exists():
+                return json.loads(self.snapshot_file.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            log.warning("snapshot unreadable; ignoring")
+        return None
+
+    def save_snapshot(self, data: dict[str, Any]) -> None:
+        tmp = self.snapshot_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, self.snapshot_file)
+
+    # ---------------------------------------------------------------- run
+    async def run(self) -> None:
+        tasks = [asyncio.create_task(self.player.run(self.emit)), asyncio.create_task(self._server_loop()),
+                 asyncio.create_task(self._keepalive_loop())]
+        try:
+            await self._stop.wait()
+        finally:
+            for t in tasks:
+                t.cancel()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    async def _keepalive_loop(self) -> None:
+        async with httpx.AsyncClient(timeout=30) as http:
+            while True:
+                try:
+                    await http.get(f"{self.server}/healthz")
+                except Exception as e:  # noqa: BLE001
+                    log.debug("keepalive failed: %r", e)
+                await asyncio.sleep(self.keepalive)
+
+    async def _server_loop(self) -> None:
+        backoff = 1.0
+        while True:
+            try:
+                async with websockets.connect(
+                    self.ws_url, additional_headers={"Authorization": f"Bearer {self.token}"},
+                    open_timeout=60,  # free-tier server may be waking up
+                    ping_interval=20, ping_timeout=30, max_size=8 * 1024 * 1024,
+                ) as ws:
+                    hello = {"type": "hello", "agent_version": VERSION, "player": self.player.name,
+                             "player_connected": self.player.connected, "snapshot": self.load_snapshot()}
+                    await ws.send(json.dumps(hello))
+                    self.ws = ws
+                    self.server_connected = True
+                    backoff = 1.0
+                    log.info("connected to server %s", self.server)
+                    cur = self.player.current()
+                    if cur and self.player.connected:
+                        await self.emit(cur)
+                    async for raw in ws:
+                        msg = json.loads(raw)
+                        asyncio.create_task(self._handle(msg))
+            except websockets.InvalidStatus as e:
+                code = getattr(e.response, "status_code", "?")
+                log.error("server refused connection (%s). Check AGENT_TOKEN and SERVER_URL.", code)
+                backoff = max(backoff, 10)
+            except (OSError, websockets.WebSocketException, asyncio.TimeoutError) as e:
+                log.warning("server connection lost/unavailable: %r", e)
+            except Exception:  # noqa: BLE001
+                log.exception("unexpected server loop error")
+            finally:
+                self.ws = None
+                if self.server_connected:
+                    log.warning("disconnected from server; reconnecting")
+                self.server_connected = False
+            await asyncio.sleep(backoff + random.random())
+            backoff = min(backoff * 2, 15)
+
+    async def _handle(self, msg: dict[str, Any]) -> None:
+        t = msg.get("type")
+        if t == "cmd":
+            await self._command(msg)
+        elif t == "snapshot":
+            try:
+                self.save_snapshot(msg["data"])
+            except Exception:  # noqa: BLE001
+                log.exception("could not save snapshot")
+        elif t == "ping":
+            await self.emit({"type": "pong", "t": msg.get("t")})
+        elif t == "rpc":
+            await self._rpc(msg)
+
+    async def _command(self, msg: dict[str, Any]) -> None:
+        action, args = msg.get("action"), msg.get("args") or {}
+        p = self.player
+        try:
+            if action == "queue_next":
+                await p.queue_next(**args)
+            elif action == "play_now":
+                await p.play_now(**args)
+            elif action == "next":
+                await p.next()
+            elif action == "play":
+                await p.play()
+            elif action == "pause":
+                await p.pause()
+            elif action == "volume":
+                await p.volume(int(args["volume"]))
+            elif action == "seek":
+                await p.seek(float(args["seconds"]))
+            else:
+                raise PlayerError(f"unknown action {action}")
+            await self.emit({"type": "ack", "id": msg.get("id"), "ok": True})
+        except Exception as e:  # noqa: BLE001
+            log.warning("command %s failed: %r", action, e)
+            await self.emit({"type": "ack", "id": msg.get("id"), "ok": False, "error": str(e)[:300]})
+
+    async def _rpc(self, msg: dict[str, Any]) -> None:
+        if not self.catalog:
+            await self.emit({"type": "rpc_result", "id": msg.get("id"), "error": "no catalog on agent"})
+            return
+        method = msg.get("method")
+        if method not in ("search_songs", "search_videos", "get_video", "get_playlist"):
+            await self.emit({"type": "rpc_result", "id": msg.get("id"), "error": "bad method"})
+            return
+        try:
+            res = await asyncio.to_thread(getattr(self.catalog, method), *(msg.get("args") or []))
+            await self.emit({"type": "rpc_result", "id": msg.get("id"), "result": _jsonable(res)})
+        except Exception as e:  # noqa: BLE001
+            await self.emit({"type": "rpc_result", "id": msg.get("id"), "error": str(e)[:300]})
+
+
+def load_catalog() -> Any:
+    """Reuse the server's YouTube Music catalogue code (same repo checkout)."""
+    root = Path(__file__).resolve().parents[2] / "server"
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from app.catalog.ytmusic import YTMusicCatalog  # type: ignore
+
+        return YTMusicCatalog()
+    except Exception as e:  # noqa: BLE001
+        log.info("catalog fallback disabled: %r", e)
+        return None

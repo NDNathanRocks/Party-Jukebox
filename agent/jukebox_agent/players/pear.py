@@ -1,0 +1,222 @@
+"""Pear Desktop (github.com/pear-devs/pear-desktop) via its API Server plugin.
+
+Endpoints used (from the plugin source, src/plugins/api-server, API v1):
+  POST /auth/{clientId}                      -> {accessToken}  (JWT, Bearer)
+  GET  /api/v1/ws?token=...                  realtime: PLAYER_INFO, VIDEO_CHANGED,
+                                             PLAYER_STATE_CHANGED, POSITION_CHANGED, VOLUME_CHANGED
+  GET  /api/v1/song                          current song (204 when none)
+  GET  /api/v1/queue                         raw queue
+  POST /api/v1/queue {videoId, insertPosition: INSERT_AFTER_CURRENT_VIDEO|INSERT_AT_END}
+  PATCH /api/v1/queue {index}                jump to queue index
+  POST /api/v1/next | /play | /pause
+  POST /api/v1/volume {volume}               0-100
+  POST /api/v1/seek-to {seconds}
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import websockets
+
+from .base import Emit, PlayerError
+
+log = logging.getLogger("agent.pear")
+CLIENT_ID = "party-jukebox-agent"
+
+
+def _song_to_track(song: dict[str, Any], position: float | None = None, is_playing: bool | None = None) -> dict[str, Any]:
+    return {
+        "type": "track",
+        "video_id": song.get("videoId"),
+        "title": song.get("alternativeTitle") or song.get("title") or "",
+        "artist": song.get("artist") or "",
+        "duration": int(song.get("songDuration") or 0),
+        "album": song.get("album"),
+        "thumbnail": song.get("imageSrc"),
+        "position": float(position if position is not None else song.get("elapsedSeconds") or 0),
+        "is_playing": bool(is_playing if is_playing is not None else not song.get("isPaused", False)),
+    }
+
+
+def queue_video_ids(queue: dict[str, Any]) -> tuple[list[str], int]:
+    """Return (video ids in queue order, index of the selected item or -1)."""
+    ids, sel = [], -1
+    for i, item in enumerate(queue.get("items") or []):
+        r = item.get("playlistPanelVideoRenderer") or (
+            (item.get("playlistPanelVideoWrapperRenderer") or {}).get("primaryRenderer", {}).get("playlistPanelVideoRenderer")
+        ) or {}
+        ids.append(r.get("videoId"))
+        if r.get("selected"):
+            sel = i
+    return ids, sel
+
+
+class PearPlayer:
+    name = "pear"
+
+    def __init__(self, base_url: str = "http://127.0.0.1:26538", state_dir: Path | None = None):
+        self.base = base_url.rstrip("/")
+        self.http = httpx.AsyncClient(base_url=self.base, timeout=6.0)
+        self.state_dir = state_dir or Path(".")
+        self.token_file = self.state_dir / "pear_token.txt"
+        self.token: str | None = self.token_file.read_text().strip() if self.token_file.exists() else None
+        self.connected = False
+        self._track: dict[str, Any] | None = None
+        self._pos_at = time.time()
+        self._changed = asyncio.Event()
+        self._last_video: str | None = None
+
+    # ----------------------------------------------------------- auth/http
+    async def _auth(self) -> None:
+        log.info("requesting Pear API token (approve the dialog in Pear if it appears)")
+        r = await self.http.post(f"/auth/{CLIENT_ID}", timeout=120)  # user may need to click "Allow"
+        if r.status_code != 200:
+            raise PlayerError(f"Pear refused auth ({r.status_code}). Allow 'party-jukebox-agent' in Pear.")
+        self.token = r.json()["accessToken"]
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.token_file.write_text(self.token)
+
+    async def _req(self, method: str, path: str, **kw: Any) -> httpx.Response:
+        for attempt in range(2):
+            if not self.token:
+                await self._auth()
+            r = await self.http.request(method, f"/api/v1{path}",
+                                        headers={"Authorization": f"Bearer {self.token}"}, **kw)
+            if r.status_code in (401, 403) and attempt == 0:
+                self.token = None
+                continue
+            if r.status_code >= 400:
+                raise PlayerError(f"{method} {path} -> {r.status_code} {r.text[:200]}")
+            return r
+        raise PlayerError("auth failed")
+
+    # ----------------------------------------------------------- run loop
+    def current(self) -> dict[str, Any] | None:
+        if not self._track:
+            return None
+        t = dict(self._track)
+        if t.get("is_playing"):
+            t["position"] = t["position"] + (time.time() - self._pos_at)
+        return t
+
+    async def run(self, emit: Emit) -> None:
+        backoff = 1.0
+        while True:
+            try:
+                if not self.token:
+                    await self._auth()
+                url = self.base.replace("http", "ws", 1) + f"/api/v1/ws?token={self.token}"
+                async with websockets.connect(url, open_timeout=8, ping_interval=20, ping_timeout=20,
+                                              max_size=4 * 1024 * 1024) as ws:
+                    self.connected = True
+                    backoff = 1.0
+                    log.info("connected to Pear at %s", self.base)
+                    await emit({"type": "player_status", "connected": True})
+                    async for raw in ws:
+                        await self._on_message(json.loads(raw), emit)
+            except websockets.InvalidStatus as e:
+                log.warning("Pear rejected websocket (%s); re-authenticating", e)
+                self.token = None
+            except (OSError, httpx.HTTPError, websockets.WebSocketException, PlayerError, asyncio.TimeoutError) as e:
+                if self.connected or backoff <= 1:
+                    log.warning("Pear not reachable (%s). Is Pear running with the API Server plugin on?", e)
+            except Exception:  # noqa: BLE001
+                log.exception("unexpected Pear error")
+            if self.connected:
+                self.connected = False
+                await emit({"type": "player_status", "connected": False})
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 10)
+
+    async def _on_message(self, m: dict[str, Any], emit: Emit) -> None:
+        t = m.get("type")
+        if t in ("PLAYER_INFO", "VIDEO_CHANGED") and m.get("song"):
+            tr = _song_to_track(m["song"], m.get("position"), m.get("isPlaying", True if t == "VIDEO_CHANGED" else None))
+            if t == "VIDEO_CHANGED":
+                tr["is_playing"] = True
+            self._track, self._pos_at = tr, time.time()
+            self._last_video = tr["video_id"]
+            self._changed.set()
+            await emit(tr)
+        elif t == "PLAYER_STATE_CHANGED":
+            if self._track:
+                self._track["is_playing"] = bool(m.get("isPlaying"))
+                self._track["position"] = float(m.get("position") or self._track["position"])
+                self._pos_at = time.time()
+            await emit({"type": "position", "position": float(m.get("position") or 0),
+                        "is_playing": bool(m.get("isPlaying"))})
+        elif t == "POSITION_CHANGED":
+            pos = float(m.get("position") or 0)
+            if self._track:
+                jumped = abs(pos - self.current()["position"]) > 2.5
+                self._track["position"] = pos
+                self._pos_at = time.time()
+                await emit({"type": "position", "position": pos, "is_playing": self._track.get("is_playing", True),
+                            "seeked": jumped})
+
+    # ----------------------------------------------------------- commands
+    async def _wait_for_video(self, video_id: str, timeout: float) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            if self._last_video == video_id:
+                return True
+            self._changed.clear()
+            try:
+                await asyncio.wait_for(self._changed.wait(), timeout=max(0.05, end - time.time()))
+            except asyncio.TimeoutError:
+                pass
+        return self._last_video == video_id
+
+    async def queue_next(self, video_id: str, **meta: Any) -> None:
+        await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
+
+    async def play_now(self, video_id: str, **meta: Any) -> None:
+        r = await self._req("GET", "/song")
+        if r.status_code == 204:
+            # Fresh player with nothing loaded: add to queue then jump to it.
+            await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AT_END"})
+            await asyncio.sleep(1.0)
+            await self._jump_to(video_id)
+        else:
+            await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
+            await asyncio.sleep(0.7)
+            await self._req("POST", "/next")
+        if not await self._wait_for_video(video_id, 6):
+            log.warning("play_now: %s didn't start via next; jumping by index", video_id)
+            await self._jump_to(video_id)
+            if not await self._wait_for_video(video_id, 6):
+                raise PlayerError("player did not start the song")
+        await self._req("POST", "/play")
+
+    async def _jump_to(self, video_id: str) -> None:
+        r = await self._req("GET", "/queue")
+        q = r.json() if r.status_code == 200 else {}
+        ids, sel = queue_video_ids(q or {})
+        # pick the first occurrence after the current one, else any
+        idx = next((i for i, v in enumerate(ids) if v == video_id and i > sel), None)
+        if idx is None:
+            idx = next((i for i, v in enumerate(ids) if v == video_id), None)
+        if idx is None:
+            raise PlayerError("song not found in player queue")
+        await self._req("PATCH", "/queue", json={"index": idx})
+
+    async def next(self) -> None:
+        await self._req("POST", "/next")
+
+    async def play(self) -> None:
+        await self._req("POST", "/play")
+
+    async def pause(self) -> None:
+        await self._req("POST", "/pause")
+
+    async def volume(self, volume: int) -> None:
+        await self._req("POST", "/volume", json={"volume": int(volume)})
+
+    async def seek(self, seconds: float) -> None:
+        await self._req("POST", "/seek-to", json={"seconds": float(seconds)})

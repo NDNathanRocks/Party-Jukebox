@@ -1,0 +1,333 @@
+"""The conductor keeps music flowing.
+
+It watches the player (via the home agent) and hands it exactly one song at a
+time, a few seconds before the current one ends, so votes decide the order
+until the last moment. It also recovers from a late hand-off, a player that
+stopped, autoplay sneaking in, and agent/player disconnects.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import time
+from typing import Any, Awaitable, Callable
+
+from .agent_link import AgentLink
+from .catalog.matcher import SourceTrack
+from .catalog.resolver import LookupError_, Resolver
+from .engine import NowPlaying, PartyEngine, RuleError
+from .lyrics.lrclib import LyricsService
+from .models import Track
+
+log = logging.getLogger(__name__)
+
+
+class Conductor:
+    def __init__(self, engine: PartyEngine, link: AgentLink, resolver: Resolver | None,
+                 lyrics: LyricsService | None, notify: Callable[[], None],
+                 emit: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+                 preload_seconds: float = 12.0, clock: Callable[[], float] = time.time):
+        self.engine = engine
+        self.link = link
+        self.resolver = resolver
+        self.lyrics = lyrics
+        self.notify = notify
+        self.emit = emit
+        self.preload = preload_seconds
+        self.clock = clock
+        self.handed: str | None = None  # video id given to the player as "next"
+        self.handed_at = 0.0
+        self.last_cmd_at = 0.0
+        self.host_paused = False
+        self.media: dict[str, Any] = {}  # media for the current track (lyrics, video)
+        self.media_cache: dict[str, dict[str, Any]] = {}
+        self.video_hints: dict[str, str] = {}  # audio video_id -> known music video id
+        self.stopped_since: float | None = None
+        self.external_since: float | None = None
+        self.last_error = ""
+        self._filler_task: asyncio.Task | None = None
+        self._busy = asyncio.Lock()
+        self._tasks: set[asyncio.Task] = set()
+
+    # ------------------------------------------------------------ helpers
+    def _spawn(self, coro) -> None:
+        t = asyncio.create_task(coro)
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
+
+    def estimated_position(self, np: NowPlaying) -> float:
+        pos = np.position
+        if np.is_playing:
+            pos += max(0.0, self.clock() - np.position_at)
+        return pos
+
+    def remaining(self, np: NowPlaying) -> float:
+        if not np.track.duration:
+            return 9999.0
+        return np.track.duration - self.estimated_position(np)
+
+    @property
+    def ready(self) -> bool:
+        return self.link.connected and self.link.player_connected
+
+    def status(self) -> dict[str, Any]:
+        return {**self.link.status(), "host_paused": self.host_paused, "handed": self.handed,
+                "last_error": self.last_error}
+
+    # ------------------------------------------------------- agent events
+    async def on_agent_message(self, msg: dict[str, Any]) -> None:
+        t = msg.get("type")
+        if t == "player_status":
+            was = self.link.player_connected
+            self.link.player_connected = bool(msg.get("connected"))
+            if was and not self.link.player_connected:
+                # The player went away; anything we handed may never play. Keep it safe.
+                self._release_handed()
+            self.notify()
+        elif t == "track":
+            await self.on_track(msg)
+        elif t == "position":
+            np = self.engine.now_playing
+            prev = np.is_playing if np else None
+            playing = msg.get("is_playing")
+            self.engine.update_position(float(msg.get("position") or 0),
+                                        bool(playing) if playing is not None else None)
+            if np and (prev != np.is_playing or msg.get("seeked")):
+                self.notify()
+            if np and self.emit:
+                await self.emit({"type": "pos", "video_id": np.track.video_id, "position": np.position,
+                                 "position_at": np.position_at, "is_playing": np.is_playing,
+                                 "server_time": self.clock()}, ("tv", "host"))
+        elif t == "stopped":
+            np = self.engine.now_playing
+            if np:
+                np.is_playing = False
+                self.notify()
+
+    async def on_track(self, msg: dict[str, Any]) -> None:
+        vid = msg.get("video_id")
+        if not vid:
+            return
+        np = self.engine.now_playing
+        if np and np.track.video_id == vid:
+            # Same track re-announced (e.g. agent reconnect): just sync position.
+            self.engine.update_position(float(msg.get("position") or 0), msg.get("is_playing", True))
+            self.notify()
+            return
+        known = self.resolver.known_track(vid) if self.resolver else None
+        track = Track(
+            video_id=vid,
+            title=msg.get("title") or (known.title if known else ""),
+            artist=msg.get("artist") or (known.artist if known else ""),
+            duration=int(msg.get("duration") or (known.duration if known else 0)),
+            album=msg.get("album") or (known.album if known else None),
+            thumbnail=msg.get("thumbnail") or (known.thumbnail if known else None),
+        )
+        if self.handed == vid:
+            self.handed = None
+        np = self.engine.track_started(track)
+        np.position = float(msg.get("position") or 0)
+        np.is_playing = bool(msg.get("is_playing", True))
+        self.stopped_since = None
+        self.external_since = self.clock() if np.source == "external" else None
+        if self.handed and self.handed != vid:
+            # We had handed something else; it is still in the player's queue after this one.
+            pass
+        self.notify()
+        self._spawn(self._load_media(np.track))
+        if np.source == "guest" and self.emit:
+            name = self.engine.guest_name(np.guest_id)
+            await self.emit({"type": "event", "kind": "now_playing", "title": np.track.title,
+                             "artist": np.track.artist, "by": name})
+
+    # -------------------------------------------------------------- loop
+    async def run(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except Exception:  # noqa: BLE001 - the loop must never die
+                log.exception("conductor tick failed")
+            await asyncio.sleep(0.5)
+
+    async def tick(self) -> None:
+        if not self.ready or self.host_paused:
+            return
+        if self._busy.locked():
+            return
+        np = self.engine.now_playing
+        now = self.clock()
+        if np is None:
+            await self._start_something("nothing playing")
+            return
+        rem = self.remaining(np)
+        if not np.is_playing:
+            # Paused by someone at the PC, or the player reached the end with nothing queued.
+            at_end = np.track.duration and np.position >= np.track.duration - 2
+            if at_end:
+                self.stopped_since = self.stopped_since or now
+                if now - self.stopped_since > 2:
+                    await self._start_something("player stopped at end")
+            return
+        self.stopped_since = None
+        if np.source == "external" and self.external_since and now - self.external_since > 3:
+            # Autoplay or a manual pick. If guests are waiting, they win.
+            if self.engine.queue or self.engine.locked_next:
+                self.external_since = None
+                await self._start_something("autoplay replaced by guest queue")
+                return
+            self.external_since = None
+        if self.handed is None and rem <= self.preload:
+            nxt = self.engine.take_next()
+            if nxt:
+                await self._hand(nxt[0], "queue_next")
+        elif self.handed and rem < -8 and now - self.last_cmd_at > 8:
+            # The hand-off didn't take (player ignored the queue insert). Force it.
+            log.warning("hand-off of %s did not start; forcing", self.handed)
+            nxt = self.engine.take_next()
+            if nxt:
+                await self._hand(nxt[0], "play_now")
+
+    async def _start_something(self, why: str) -> None:
+        if self.clock() - self.last_cmd_at < 6:
+            return  # give the last command time to land
+        nxt = self.engine.take_next()
+        if not nxt:
+            return
+        log.info("starting %s (%s)", nxt[0].title, why)
+        await self._hand(nxt[0], "play_now")
+
+    async def _hand(self, track: Track, action: str) -> bool:
+        async with self._busy:
+            self.last_cmd_at = self.clock()
+            self._spawn(self._load_media(track, prefetch=True))
+            try:
+                rep = await self.link.command(action, video_id=track.video_id, title=track.title,
+                                              artist=track.artist, duration=track.duration,
+                                              thumbnail=track.thumbnail)
+            except Exception as e:  # noqa: BLE001
+                self.last_error = f"{action} failed: {e!r}"
+                log.warning(self.last_error)
+                self._release_handed(track.video_id)
+                self.notify()
+                return False
+            if not rep.get("ok"):
+                self.last_error = f"{action} rejected: {rep.get('error')}"
+                log.warning(self.last_error)
+                self._release_handed(track.video_id)
+                self.notify()
+                return False
+            self.handed = track.video_id
+            self.handed_at = self.clock()
+            self.last_error = ""
+            self.notify()
+            return True
+
+    def _release_handed(self, video_id: str | None = None) -> None:
+        self.handed = None
+        self.engine.release_locked()
+
+    # --------------------------------------------------------- host/guest
+    async def skip(self, reason: str = "host") -> None:
+        if not self.ready:
+            raise RuleError("player_offline", "The player is offline right now.")
+        if self.handed:
+            # The next song is already in the player's queue right after this one.
+            rep = await self.link.command("next")
+            if not rep.get("ok"):
+                raise RuleError("player_error", "The player didn't respond. Try again.")
+        else:
+            nxt = self.engine.take_next()
+            if nxt:
+                ok = await self._hand(nxt[0], "play_now")
+                if not ok:
+                    raise RuleError("player_error", "The player didn't respond. Try again.")
+            else:
+                await self.link.command("next")
+        log.info("skipped (%s)", reason)
+
+    async def player_cmd(self, action: str, **args: Any) -> dict[str, Any]:
+        if not self.link.connected:
+            raise RuleError("player_offline", "The player is offline right now.")
+        if action == "pause":
+            self.host_paused = True
+        elif action == "play":
+            self.host_paused = False
+        rep = await self.link.command(action, **args)
+        self.notify()
+        return rep
+
+    def resume_auto(self) -> None:
+        self.host_paused = False
+
+    # ------------------------------------------------------------- media
+    async def _load_media(self, track: Track, prefetch: bool = False) -> None:
+        vid = track.video_id
+        media = self.media_cache.get(vid)
+        if media is None:
+            media = {"video_id": vid, "lyrics": None, "video": None, "ready": False}
+            lyr_task = self.lyrics.get(track) if self.lyrics else None
+            vid_task = (self.resolver.find_music_video(track, self.video_hints.get(vid))
+                        if self.resolver else None)
+            results = await asyncio.gather(
+                lyr_task if lyr_task else asyncio.sleep(0, result=None),
+                vid_task if vid_task else asyncio.sleep(0, result=None),
+                return_exceptions=True,
+            )
+            media["lyrics"] = results[0] if not isinstance(results[0], Exception) else None
+            media["video"] = results[1] if not isinstance(results[1], Exception) else None
+            media["ready"] = True
+            self.media_cache[vid] = media
+            if len(self.media_cache) > 200:
+                self.media_cache.pop(next(iter(self.media_cache)))
+        np = self.engine.now_playing
+        if np and np.track.video_id == vid:
+            self.media = media
+            if self.emit:
+                await self.emit({"type": "media", "media": media})
+
+    def current_media(self) -> dict[str, Any] | None:
+        np = self.engine.now_playing
+        if np and self.media.get("video_id") == np.track.video_id:
+            return self.media
+        return None
+
+    # ------------------------------------------------------------- filler
+    async def set_filler(self, url: str) -> dict[str, Any]:
+        """Load a playlist link as the filler. Spotify tracks are matched lazily in the background."""
+        if not self.resolver:
+            raise RuleError("no_catalog", "Catalog unavailable")
+        try:
+            res = await self.resolver.resolve_text(url)
+        except LookupError_ as e:
+            raise RuleError(e.code, e.message)
+        if not res or res.get("kind") != "playlist":
+            raise RuleError("not_playlist", "That link isn't a playlist.")
+        items = list(res["items"])
+        random.shuffle(items)
+        if self._filler_task:
+            self._filler_task.cancel()
+        f = self.engine.filler
+        f.name, f.source_url, f.index = res["name"], url, 0
+        f.tracks = [Track.from_dict(i) for i in items if i.get("video_id")]
+        pending = [i for i in items if not i.get("video_id")]
+        if pending:
+            self._filler_task = asyncio.create_task(self._match_filler(pending))
+        self.notify()
+        return {"name": res["name"], "count": len(items)}
+
+    async def _match_filler(self, items: list[dict[str, Any]]) -> None:
+        assert self.resolver
+        for i in items:
+            try:
+                src = SourceTrack(title=i["title"], artists=[a.strip() for a in i["artist"].split(",")],
+                                  duration=i.get("duration") or 0, source_id=i["ref"][3:])
+                m = await self.resolver.match_source(src)
+                if m.best and m.confident:
+                    self.engine.filler.tracks.append(m.best.track)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                log.info("filler match failed for %s: %r", i.get("title"), e)
+            await asyncio.sleep(0.3)  # be gentle with the catalogue
+        log.info("filler ready: %d tracks", len(self.engine.filler.tracks))
