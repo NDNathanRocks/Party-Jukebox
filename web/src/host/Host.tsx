@@ -205,10 +205,30 @@ function TvSettings({ st, call }: { st: PartyState; call: Call }) {
           ))}
         </div>
       </div>
+      <SpeakerDelay value={st.rules.speaker_delay ?? 0} onChange={(v) => set({ speaker_delay: v })} />
       <SyncNudge label="Lyrics timing" value={st.rules.lyrics_offset ?? 0} onChange={(v) => set({ lyrics_offset: v })} />
       <SyncNudge label="Video timing" value={st.rules.video_offset ?? 0} onChange={(v) => set({ video_offset: v })} />
-      <p className="h-hint">If the lyrics or video run ahead of the music you hear, press Later; if they lag, press Earlier.</p>
+      <p className="h-hint">
+        Start with Speaker delay: if both the lyrics and the video run ahead of the music you hear, press More until
+        they line up (Bluetooth speakers and soundbars usually need 0.25–0.5 s). Then fine-tune either one on its own.
+      </p>
     </section>
+  );
+}
+
+function SpeakerDelay({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const step = (d: number) => onChange(Math.max(0, Math.min(3, Math.round((value + d) * 4) / 4)));
+  return (
+    <div className="h-field-row">
+      <span>Speaker delay</span>
+      <div className="h-seg small">
+        <button onClick={() => step(-0.25)} disabled={value <= 0} aria-label="Speaker delay: less">Less</button>
+        <button className="h-nudge-value" onClick={() => onChange(0)} title="Reset">
+          {value === 0 ? "None" : `${value.toFixed(2)} s`}
+        </button>
+        <button onClick={() => step(0.25)} disabled={value >= 3} aria-label="Speaker delay: more">More</button>
+      </div>
+    </div>
   );
 }
 

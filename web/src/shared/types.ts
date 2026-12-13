@@ -81,6 +81,7 @@ export interface PartyState {
     lyrics_size: "s" | "m" | "l" | "xl";
     lyrics_offset: number;
     video_offset: number;
+    speaker_delay: number;
   };
   active_guests: number;
   fallback: { show: boolean; url: string };

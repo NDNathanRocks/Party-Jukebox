@@ -255,3 +255,7 @@
   font-size: 0.85rem;
   color: rgba(233, 240, 234, 0.65);
 }
+.h-seg button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}

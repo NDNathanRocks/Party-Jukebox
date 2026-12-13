@@ -106,10 +106,11 @@ export default function Tv() {
   // Host fine-tuning (positive = show later)
   const lyricsOffset = st?.rules.lyrics_offset ?? 0;
   const videoOffset = st?.rules.video_offset ?? 0;
+  const speakerDelay = st?.rules.speaker_delay ?? 0;
   const lyrOffRef = useRef(lyricsOffset);
-  lyrOffRef.current = lyricsOffset;
+  lyrOffRef.current = lyricsOffset + speakerDelay;
   const vidOffRef = useRef(videoOffset);
-  vidOffRef.current = videoOffset;
+  vidOffRef.current = videoOffset + speakerDelay;
   const getLyricsPos = useCallback(() => getPos() - lyrOffRef.current, [getPos]);
   const getVideoPos = useCallback(() => getPos() - vidOffRef.current, [getPos]);
 

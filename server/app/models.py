@@ -115,6 +115,8 @@ class Rules:
     # Positive = show later. Seconds, quarter-second steps.
     lyrics_offset: float = 0.0
     video_offset: float = 0.0
+    # How late the speakers play (Bluetooth, soundbar): shifts lyrics and video together. 0-3 s.
+    speaker_delay: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -147,5 +149,7 @@ class Rules:
                 self.tv_mode = v
             elif k == "lyrics_size" and v in ("s", "m", "l", "xl"):
                 self.lyrics_size = v
+            elif k == "speaker_delay":
+                self.speaker_delay = round(max(0.0, min(3.0, float(v))) * 4) / 4
             elif k in ("lyrics_offset", "video_offset"):
                 setattr(self, k, round(max(-5.0, min(5.0, float(v))) * 4) / 4)

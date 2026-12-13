@@ -91,9 +91,14 @@ def test_offsets_reach_the_tv_state():
     from app.engine import PartyEngine
 
     e = PartyEngine()
-    e.rules.update({"lyrics_offset": 0.25, "video_offset": -0.5})
+    e.rules.update({"lyrics_offset": 0.25, "video_offset": -0.5, "speaker_delay": 0.4})
     rules = e.public_state(None)["rules"]
     assert rules["lyrics_offset"] == 0.25 and rules["video_offset"] == -0.5
+    assert rules["speaker_delay"] == 0.5  # quarter-second steps
+    e.rules.update({"speaker_delay": -1})
+    assert e.rules.speaker_delay == 0.0  # speakers can only be late
+    e.rules.update({"speaker_delay": 9})
+    assert e.rules.speaker_delay == 3.0
 
 
 def test_agent_keeps_the_filler_when_the_server_sends_it_unchanged(tmp_path):
