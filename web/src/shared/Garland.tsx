@@ -17,8 +17,6 @@ export function Garland({ count = 18, twinkle = false, height = 46 }: { count?: 
         x,
         y,
         color: COLORS[i % COLORS.length],
-        delay: `${((i * 37) % 23) / 4}s`,
-        dur: `${4 + ((i * 13) % 5)}s`,
         tilt: ((i * 7) % 11) - 5,
       });
     }
@@ -45,18 +43,19 @@ export function Garland({ count = 18, twinkle = false, height = 46 }: { count?: 
           </g>
         ))}
       </svg>
-      {bulbs.out.map((b, i) => (
-        <i
-          key={i}
-          className="glow"
-          style={{
-            left: `${(b.x / width) * 100}%`,
-            top: `${((b.y + 9) / height) * 100}%`,
-            ["--c" as any]: b.color,
-            ["--delay" as any]: b.delay,
-            ["--dur" as any]: b.dur,
-          }}
-        />
+      {[0, 1, 2].map((g) => (
+        // three groups twinkling out of step: 3 animated layers instead of one per bulb
+        <span key={g} className={`glows g${g}`}>
+          {bulbs.out
+            .filter((_, i) => i % 3 === g)
+            .map((b, i) => (
+              <i
+                key={i}
+                className="glow"
+                style={{ left: `${(b.x / width) * 100}%`, top: `${((b.y + 9) / height) * 100}%`, ["--c" as any]: b.color }}
+              />
+            ))}
+        </span>
       ))}
     </div>
   );

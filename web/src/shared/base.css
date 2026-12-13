@@ -93,11 +93,23 @@ img {
   margin: calc(var(--gh) * -0.3) 0 0 calc(var(--gh) * -0.25);
   border-radius: 50%;
   background: radial-gradient(closest-side, var(--c), transparent);
+}
+.garland .glows {
+  position: absolute;
+  inset: 0;
   opacity: 0.55;
 }
-.garland.twinkle .glow {
+.garland.twinkle .glows {
   will-change: opacity;
-  animation: twinkle var(--dur, 5s) ease-in-out var(--delay, 0s) infinite;
+  animation: twinkle 5.5s ease-in-out infinite;
+}
+.garland.twinkle .glows.g1 {
+  animation-duration: 6.5s;
+  animation-delay: -2.2s;
+}
+.garland.twinkle .glows.g2 {
+  animation-duration: 4.8s;
+  animation-delay: -3.9s;
 }
 @keyframes twinkle {
   0%,

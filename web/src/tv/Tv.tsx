@@ -249,7 +249,7 @@ function NowPlayingBar({ np, getPos }: { np: any; getPos: () => number }) {
         <div className="tv-np-progress">
           <span>{fmtTime(pos)}</span>
           <div className="tv-bar">
-            <i style={{ width: `${pct}%` }} />
+            <i style={{ transform: `scaleX(${pct / 100})` }} />
           </div>
           <span>{fmtTime(np.duration)}</span>
         </div>

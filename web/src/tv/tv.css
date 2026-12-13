@@ -345,7 +345,9 @@
   display: block;
   height: 100%;
   background: var(--gold);
-  transition: width 1s linear;
+  transform-origin: left center;
+  /* transform, not width: animating width re-lays-out and repaints every frame */
+  transition: transform 1s linear;
 }
 
 /* video-only mode: lyrics hidden, keep the overlay compact */
