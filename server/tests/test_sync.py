@@ -94,3 +94,21 @@ def test_offsets_reach_the_tv_state():
     e.rules.update({"lyrics_offset": 0.25, "video_offset": -0.5})
     rules = e.public_state(None)["rules"]
     assert rules["lyrics_offset"] == 0.25 and rules["video_offset"] == -0.5
+
+
+def test_agent_keeps_the_filler_when_the_server_sends_it_unchanged(tmp_path):
+    from jukebox_agent.agent import Agent
+    from jukebox_agent.players.mock import MockPlayer
+
+    a = Agent("http://127.0.0.1:1", "t", MockPlayer(), tmp_path)
+    full = {"schema": 1, "version": 1, "filler": {"name": "Xmas", "source_url": "u", "index": 3,
+                                                   "tracks": [{"video_id": "a"}, {"video_id": "b"}]}}
+    a.save_snapshot(full)
+    a.save_snapshot({"schema": 1, "version": 2, "filler": {"same": True, "index": 7}})
+    saved = a.load_snapshot()
+    assert saved["version"] == 2 and saved["filler"]["tracks"] == [{"video_id": "a"}, {"video_id": "b"}]
+    assert saved["filler"]["index"] == 7
+    # a fresh agent (after a restart) reads the filler back from disk
+    b = Agent("http://127.0.0.1:1", "t", MockPlayer(), tmp_path)
+    b.save_snapshot({"schema": 1, "version": 3, "filler": {"same": True, "index": 9}})
+    assert b.load_snapshot()["filler"]["tracks"][1] == {"video_id": "b"} and b.load_snapshot()["filler"]["index"] == 9

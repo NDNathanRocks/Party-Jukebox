@@ -119,6 +119,7 @@ class PearPlayer:
         self._changed = asyncio.Event()
         self._last_video: str | None = None
         self._emit: Emit | None = None
+        self._q_cache: tuple[float, dict[str, Any]] | None = None
         self._pairs_task: asyncio.Task | None = None
 
     # ----------------------------------------------------------- auth/http
@@ -222,6 +223,15 @@ class PearPlayer:
             self._pos_at = time.time()
             await emit({"type": "position", "position": pos, "is_playing": playing, "seeked": jumped})
 
+    async def _queue(self, max_age: float = 0.0) -> dict[str, Any]:
+        """Pear's queue (it grows past 1 MB over a night): reuse a read younger than max_age seconds."""
+        if max_age and self._q_cache and time.time() - self._q_cache[0] <= max_age:
+            return self._q_cache[1]
+        r = await self._req("GET", "/queue")
+        q = (r.json() if r.status_code == 200 else {}) or {}
+        self._q_cache = (time.time(), q)
+        return q
+
     def _send_pairs_soon(self, emit: Emit, delay: float = 1.5) -> None:
         """Read the queue shortly after it changes and pass any new song/video pairs on."""
         if self._pairs_task and not self._pairs_task.done():
@@ -230,8 +240,7 @@ class PearPlayer:
         async def go() -> None:
             await asyncio.sleep(delay)
             try:
-                r = await self._req("GET", "/queue")
-                pairs = queue_counterparts(r.json() if r.status_code == 200 else {})
+                pairs = queue_counterparts(await self._queue(max_age=5))
             except Exception as e:  # noqa: BLE001 - optional extra; never break playback
                 log.debug("queue read for video pairs failed: %s", e)
                 return
@@ -257,10 +266,9 @@ class PearPlayer:
     async def _check_inserted(self, video_id: str) -> None:
         """YouTube Music inserts region-blocked songs as dead entries (no title, `unplayableText`) and then
         silently skips them, playing whatever is after. Catch that, take the dead entry out, and report it."""
-        r = await self._req("GET", "/queue")
-        q = r.json() if r.status_code == 200 else {}
-        items = (q or {}).get("items") or []
-        ids, sel = queue_video_ids(q or {})
+        q = await self._queue()
+        items = q.get("items") or []
+        ids, sel = queue_video_ids(q)
         spots = [i for i, v in enumerate(ids) if v == video_id]
         if not spots:
             return

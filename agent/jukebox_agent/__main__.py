@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import logging
 import os
+import shutil
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -29,6 +30,25 @@ def load_env_file(path: Path) -> None:
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def default_state_dir() -> Path:
+    """Keep the snapshot, token and log out of synced folders (the repo may live in OneDrive, which would
+    re-upload the snapshot on every save)."""
+    base = os.environ.get("LOCALAPPDATA")
+    return Path(base) / "PartyJukebox" / "agent-state" if base else HERE / "state"
+
+
+def migrate_old_state(old: Path, new: Path) -> None:
+    if old.resolve() == new.resolve() or not old.exists():
+        return
+    for name in ("pear_token.txt", "snapshot.json"):
+        src, dst = old / name, new / name
+        if src.exists() and not dst.exists():
+            try:
+                shutil.copy2(src, dst)
+            except OSError:
+                pass
+
+
 def main() -> None:
     load_env_file(HERE / "agent.env")
     ap = argparse.ArgumentParser(description="Party Jukebox home agent")
@@ -38,12 +58,13 @@ def main() -> None:
     ap.add_argument("--pear-url", default=os.environ.get("PEAR_URL", "http://127.0.0.1:26538"))
     ap.add_argument("--mock-speed", type=float, default=1.0)
     ap.add_argument("--mock-chaos", type=float, default=0.0)
-    ap.add_argument("--state-dir", default=str(HERE / "state"))
+    ap.add_argument("--state-dir", default=os.environ.get("STATE_DIR") or str(default_state_dir()))
     ap.add_argument("--no-catalog", action="store_true", help="don't offer catalogue lookups to the server")
     args = ap.parse_args()
 
     state = Path(args.state_dir)
     state.mkdir(parents=True, exist_ok=True)
+    migrate_old_state(HERE / "state", state)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     root = logging.getLogger()
     root.setLevel(logging.INFO)

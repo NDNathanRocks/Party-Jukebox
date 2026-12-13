@@ -31,16 +31,33 @@ export function Garland({ count = 18, twinkle = false, height = 46 }: { count?: 
     return { out, d };
   }, [count, height]);
 
+  // The wire, sockets and bulbs are one static SVG (painted once). The glow is a row of plain divs with
+  // gradient backgrounds whose opacity animates: the compositor does that without repainting anything.
+  // (The old version blurred every bulb with an SVG filter and animated it: a full repaint every frame.)
   return (
-    <svg className={`garland${twinkle ? " twinkle" : ""}`} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden>
-      <path d={bulbs.d} vectorEffect="non-scaling-stroke" />
+    <div className={`garland${twinkle ? " twinkle" : ""}`} aria-hidden>
+      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
+        <path d={bulbs.d} vectorEffect="non-scaling-stroke" />
+        {bulbs.out.map((b, i) => (
+          <g key={i} transform={`rotate(${b.tilt} ${b.x} ${b.y})`}>
+            <rect x={b.x - 2.2} y={b.y} width={4.4} height={4} rx={1} fill="#2a3a30" />
+            <ellipse cx={b.x} cy={b.y + 9} rx={3.6} ry={5.4} fill={b.color} />
+          </g>
+        ))}
+      </svg>
       {bulbs.out.map((b, i) => (
-        <g key={i} className="bulb" style={{ ["--delay" as any]: b.delay, ["--dur" as any]: b.dur }} transform={`rotate(${b.tilt} ${b.x} ${b.y})`}>
-          <ellipse className="glow" cx={b.x} cy={b.y + 9} rx={7} ry={9} fill={b.color} />
-          <rect x={b.x - 2.2} y={b.y} width={4.4} height={4} rx={1} fill="#2a3a30" />
-          <ellipse cx={b.x} cy={b.y + 9} rx={3.6} ry={5.4} fill={b.color} />
-        </g>
+        <i
+          key={i}
+          className="glow"
+          style={{
+            left: `${(b.x / width) * 100}%`,
+            top: `${((b.y + 9) / height) * 100}%`,
+            ["--c" as any]: b.color,
+            ["--delay" as any]: b.delay,
+            ["--dur" as any]: b.dur,
+          }}
+        />
       ))}
-    </svg>
+    </div>
   );
 }

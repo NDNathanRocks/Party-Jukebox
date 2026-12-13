@@ -19,7 +19,7 @@ The agent connects to `wss://<server>/ws/agent` with `Authorization: Bearer <AGE
 | type | fields | meaning |
 |---|---|---|
 | `cmd` | `id`, `action`, `args` | `queue_next` / `play_now` (`video_id`, `title`, `artist`, `duration`), `next`, `play`, `pause`, `volume` (`volume`), `seek` (`seconds`) |
-| `snapshot` | `data` | full party state; the agent saves it to `agent/state/snapshot.json` |
+| `snapshot` | `data` | full party state; the agent saves it to `%LOCALAPPDATA%\PartyJukebox\agent-state\snapshot.json`. `filler` may be `{"same": true, "index": n}`, meaning "keep the playlist you have, at index n" |
 | `next_hint` | `track` or null | what should play next if the agent has to decide alone (cloud unreachable) |
 | `rpc` | `id`, `method`, `args` | catalogue fallback: `search_songs`, `search_videos`, `get_video`, `get_playlist` |
 | `ping` | `t` | heartbeat every 15 seconds; the server drops an agent that's silent for 45 seconds |

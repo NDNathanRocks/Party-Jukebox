@@ -57,6 +57,7 @@ class Agent:
         self._stop = asyncio.Event()
         self.next_hint: dict[str, Any] | None = None
         self._autopilot_done: str | None = None
+        self._filler: dict[str, Any] | None = None
 
     # ---------------------------------------------------------------- I/O
     async def emit(self, msg: dict[str, Any]) -> None:
@@ -79,6 +80,17 @@ class Agent:
         return None
 
     def save_snapshot(self, data: dict[str, Any]) -> None:
+        # The server leaves the (large) filler playlist out when it hasn't changed: keep the one we have.
+        f = data.get("filler")
+        if isinstance(f, dict) and f.get("same"):
+            if self._filler is None:
+                self._filler = (self.load_snapshot() or {}).get("filler")
+            if self._filler is not None:
+                data["filler"] = {**self._filler, "index": f.get("index", 0)}
+            else:
+                data.pop("filler", None)
+        elif isinstance(f, dict):
+            self._filler = f
         tmp = self.snapshot_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
         os.replace(tmp, self.snapshot_file)
@@ -140,7 +152,8 @@ class Agent:
                     ping_interval=20, ping_timeout=30, max_size=8 * 1024 * 1024,
                 ) as ws:
                     hello = {"type": "hello", "agent_version": VERSION, "player": self.player.name,
-                             "player_connected": self.player.connected, "snapshot": self.load_snapshot()}
+                             "player_connected": self.player.connected, "catalog": self.catalog is not None,
+                             "snapshot": self.load_snapshot()}
                     await ws.send(json.dumps(hello))
                     self.ws = ws
                     self.server_connected = True

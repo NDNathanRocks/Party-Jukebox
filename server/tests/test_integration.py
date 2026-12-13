@@ -306,3 +306,33 @@ async def test_region_blocked_upload_is_swapped_not_skipped(rig):
     finally:
         fake.TRACKS.remove(dup)
         fake.BY_ID.pop(dup.video_id, None)
+
+
+async def test_search_uses_the_party_pcs_catalogue_when_connected(rig):
+    """What YouTube Music lists (and blocks) depends on the country: search where the player is."""
+    from app.catalog.fake import FakeCatalog, track_for
+    from app.catalog.matcher import Candidate
+
+    local_only = track_for("Last Christmas (Local Region)", "Wham!", 262)
+
+    class PartyPcCatalog(FakeCatalog):
+        def search_songs(self, query, limit=10):
+            return [Candidate(local_only, "song", "MUSIC_VIDEO_TYPE_ATV")]
+
+    await rig.stop_agent()
+    rig.agent = Agent(rig.url, TOKEN, rig.player, rig.tmp / "agent-state", keepalive_seconds=999,
+                      catalog=PartyPcCatalog())
+    rig.agent_task = asyncio.create_task(rig.agent.run())
+    await wait_for(lambda: rig.party.conductor.ready, msg="agent back")
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        res = (await c.get("/api/search", params={"q": "last christmas"}, headers=a)).json()["results"]
+        assert res[0]["title"] == "Last Christmas (Local Region)"
+    # agent gone: the server's own catalogue answers
+    await rig.stop_agent()
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ben")
+        await wait_for(lambda: not rig.party.link.connected, msg="agent detached")
+        res = (await c.get("/api/search", params={"q": "jingle bell rock"}, headers=a)).json()["results"]
+        assert res[0]["title"] == "Jingle Bell Rock"
+    await rig.start_agent()  # for the fixture's teardown

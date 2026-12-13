@@ -9,7 +9,7 @@ These are the calls made while building overnight (Dec 13), each with the reason
   1. The home agent sends `GET /healthz` every 4 minutes and holds a WebSocket open, so **the server stays awake while the agent runs**. Start the agent (or let it auto-start) a while before guests arrive.
   2. The launch checklist has you open the TV page early, which also warms the server.
 - **Free-tier hours:** 750 instance-hours a month. One service running 24/7 in December uses 744, so it fits. If another free service in the workspace also stays awake all month, stop the agent when there's no party.
-- **No disk on the free tier, so restarts are survivable instead:** every few seconds the server pushes a full snapshot of the party (guests, queue, votes, rules, history, filler) to the agent, which writes it to `agent/state/snapshot.json`. If the server restarts or redeploys, it comes back empty, the agent reconnects and offers the snapshot, and the server restores it. Guests keep their identity because it's stored on their phone. The simulation tests this.
+- **No disk on the free tier, so restarts are survivable instead:** every few seconds the server pushes a full snapshot of the party (guests, queue, votes, rules, history, filler) to the agent, which writes it to `%LOCALAPPDATA%\PartyJukebox\agent-state\snapshot.json` (outside OneDrive; the big filler playlist is only resent when it changes). If the server restarts or redeploys, it comes back empty, the agent reconnects and offers the snapshot, and the server restores it. Guests keep their identity because it's stored on their phone. The simulation tests this.
 - **Single process, in-memory state.** For 25 guests this is simpler and faster than a database, and the snapshot covers durability. Don't scale the service past 1 instance.
 
 ## Playback (Pear Desktop)
@@ -105,3 +105,16 @@ and even a stale song. The video ran ahead and the lyrics fell behind after a st
 - Not done: reading the exact position from Pear's player through Chromium's local debugging port
   (`--remote-debugging-port`). It would be millisecond-accurate but needs Pear started with that switch, which
   opens a local control port into the signed-in YouTube Music session; left for the host to decide.
+
+## Search from the party PC, and a lighter TV (added Dec 13)
+- **Search where the player is.** The cloud server is in the US; YouTube Music lists songs under different ids per
+  country and blocks some (Katy Perry's "Firework" came back as an id blocked here). All catalogue lookups now go
+  to the agent's catalogue first (5 s limit) and fall back to the server's own. Unplayable songs that still slip
+  through are swapped for another upload at play time.
+- **TV rendering:** the garland's 26 blurred, animated SVG bulbs (a full repaint every frame) became a static
+  SVG plus gradient glows that only animate opacity (compositor-only); the 60 px-blurred background no longer
+  zooms forever and isn't painted under a playing video; no `backdrop-filter` over the video; lyrics re-render
+  only when the line or sung word changes (was every line, 12×/s); only the progress bar ticks each second.
+- **Agent:** state and log moved out of the repo folder (OneDrive re-synced the snapshot on every save) to
+  `%LOCALAPPDATA%\PartyJukebox\agent-state` (old token and snapshot are copied over); the server only resends the
+  ~140 KB filler playlist when it changes; Pear's queue (over 1 MB by the evening) is read once per hand-off.

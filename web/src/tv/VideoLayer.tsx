@@ -72,6 +72,7 @@ export function VideoLayer({
   const badSince = useRef<number | null>(null);
   const badTotal = useRef(0);
   const [showing, setShowing] = useState(false);
+  const lastCcOff = useRef(0);
   const [isReady, setIsReady] = useState(false);
   const getPos = useRef(getAudioPos);
   getPos.current = getAudioPos;
@@ -196,7 +197,8 @@ export function VideoLayer({
           p.setPlaybackRate(1);
         }
       }
-      if (state === 1) {
+      if (state === 1 && Date.now() - lastCcOff.current > 3000) {
+        lastCcOff.current = Date.now();
         try {
           p.unloadModule?.("captions"); // never show YouTube captions on top of our lyrics
           p.unloadModule?.("cc");

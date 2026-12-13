@@ -66,39 +66,49 @@ img {
 
 /* ---------- string lights ---------- */
 .garland {
+  --gh: 46px;
   position: absolute;
   inset: 0 0 auto 0;
   width: 100%;
-  height: 46px;
+  height: var(--gh);
   pointer-events: none;
-  overflow: visible;
   z-index: 5;
+  contain: layout size;
+}
+.garland svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 .garland path {
   fill: none;
   stroke: rgba(10, 20, 14, 0.9);
   stroke-width: 1.6;
 }
-.garland .bulb {
-  transform-box: fill-box;
-  transform-origin: center top;
-}
 .garland .glow {
+  position: absolute;
+  width: calc(var(--gh) * 0.5);
+  height: calc(var(--gh) * 0.6);
+  margin: calc(var(--gh) * -0.3) 0 0 calc(var(--gh) * -0.25);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--c), transparent);
   opacity: 0.55;
-  filter: blur(5px);
 }
-.garland.twinkle .bulb {
+.garland.twinkle .glow {
+  will-change: opacity;
   animation: twinkle var(--dur, 5s) ease-in-out var(--delay, 0s) infinite;
 }
 @keyframes twinkle {
   0%,
   100% {
-    opacity: 1;
+    opacity: 0.6;
   }
   50% {
-    opacity: 0.45;
+    opacity: 0.15;
   }
 }
+
 
 /* ---------- shared bits ---------- */
 .art {

@@ -117,8 +117,11 @@ class Party:
             catalog, spotify = self._make_catalog(cfg)
         from .catalog.agent_catalog import AgentCatalog
 
-        self.resolver = Resolver(catalog, spotify,
-                                 fallback_catalog=lambda: AgentCatalog(self.link) if self.link.connected else None)
+        self.resolver = Resolver(
+            catalog, spotify,
+            local_catalog=(lambda: AgentCatalog(self.link, timeout=5.0)
+                           if self.link.connected and self.link.agent_info.get("catalog") else None),
+            fallback_catalog=lambda: AgentCatalog(self.link) if self.link.connected else None)
         if lyrics is None and cfg.lyrics == "lrclib":
             from .lyrics.lrclib import LyricsService
 
@@ -129,6 +132,7 @@ class Party:
         self.host_tokens_issued = 0
         self.tasks: list[asyncio.Task] = []
         self.last_snapshot_version = -1
+        self.last_filler_sig: tuple | None = None
         self.last_hint: str | None = None
 
     @staticmethod
@@ -173,8 +177,16 @@ class Party:
             await asyncio.sleep(3)
             try:
                 if self.link.connected and self.engine.version != self.last_snapshot_version:
-                    if await self.link.send({"type": "snapshot", "data": self.engine.snapshot()}):
+                    snap = self.engine.snapshot()
+                    f = snap.get("filler") or {}
+                    tracks = f.get("tracks") or []
+                    sig = (f.get("source_url"), len(tracks), tracks[0]["video_id"] if tracks else None,
+                           tracks[-1]["video_id"] if tracks else None)
+                    if sig == self.last_filler_sig:
+                        snap["filler"] = {"same": True, "index": f.get("index", 0)}  # ~140 KB saved per change
+                    if await self.link.send({"type": "snapshot", "data": snap}):
                         self.last_snapshot_version = self.engine.version
+                        self.last_filler_sig = sig
                     hint = self.engine.next_hint()
                     key = hint.video_id if hint else None
                     if key != self.last_hint and await self.link.send(
@@ -589,6 +601,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             return
         await party.link.attach(ws, hello)
         party.last_hint = None  # resend the offline hint to the new connection
+        party.last_filler_sig = None  # and the full filler with the next snapshot
         log.info("agent connected: %s", {k: hello.get(k) for k in ("agent_version", "player", "player_connected")})
         snap = hello.get("snapshot")
         if snap and not E.guests and not E.queue:

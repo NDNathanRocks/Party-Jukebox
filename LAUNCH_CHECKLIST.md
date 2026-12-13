@@ -55,6 +55,6 @@ Pear Desktop is already installed (v3.12.1, it appears as "YouTube Music" in the
 ## On the night
 
 - If something goes really wrong: on `/host`, tap **Show fallback QR on TV**. Guests add songs to your collaborative YouTube Music playlist, and you play that playlist in Pear directly.
-- If the music stopped: check that Pear is open, then look at the `/host` status dots. The agent restarts itself. Its log is `agent\state\agent.log`.
+- If the music stopped: check that Pear is open, then look at the `/host` status dots. The agent restarts itself. Its log is `%LOCALAPPDATA%\PartyJukebox\agent-state\agent.log` (paste that into the File Explorer address bar).
 - Announcements ("Dinner's ready!") go out from `/host`.
 - Run `.venv\Scripts\python sim\party_sim.py` any time to re-run the 3-hour simulated party (about 8 minutes).

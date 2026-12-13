@@ -66,8 +66,13 @@ def source_view(s: SourceTrack) -> dict[str, Any]:
 
 class Resolver:
     def __init__(self, catalog: MusicCatalog, spotify: SpotifySource, timeout: float = 12.0,
-                 fallback_catalog: Callable[[], MusicCatalog | None] | None = None):
+                 fallback_catalog: Callable[[], MusicCatalog | None] | None = None,
+                 local_catalog: Callable[[], MusicCatalog | None] | None = None):
         self.catalog = catalog
+        # The party PC's own catalogue (via the agent), asked first when connected: what YouTube Music
+        # lists, and what's blocked, depends on the country, and the player is there, not in the cloud.
+        self.local_catalog = local_catalog
+        self.local_timeout = 5.0
         self.spotify = spotify
         self.timeout = timeout
         self.fallback_catalog = fallback_catalog
@@ -90,7 +95,21 @@ class Resolver:
         return res
 
     async def _cat(self, method: str, *args, cache_key: Any = None) -> Any:
-        """Call the catalogue; on failure try the fallback (the home agent's catalogue)."""
+        """Call the party PC's catalogue if it's connected, else (or if it fails) the server's own, then the
+        fallback."""
+        local = self.local_catalog() if self.local_catalog else None
+        if local is not None:
+            if cache_key is not None:
+                hit = self.cache.get(cache_key)
+                if hit is not None:
+                    return hit
+            try:
+                res = await asyncio.wait_for(asyncio.to_thread(getattr(local, method), *args), self.local_timeout)
+                if cache_key is not None and res is not None:
+                    self.cache.set(cache_key, res)
+                return res
+            except Exception as e:  # noqa: BLE001 - fall through to the server's own lookup
+                log.info("party PC lookup %s failed (%r); using the server's", method, e)
         try:
             return await self._run(getattr(self.catalog, method), *args, cache_key=cache_key)
         except Exception:

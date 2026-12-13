@@ -28,7 +28,10 @@ export default function Tv() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6500);
   }, []);
   const onPos = useCallback((p: PosMsg) => {
+    const prev = pos.current;
     pos.current = p;
+    // re-render only when play/pause or the song changes; positions are read on demand via getPos
+    if (!prev || prev.is_playing !== p.is_playing || prev.video_id !== p.video_id) setTick((x) => x + 1);
   }, []);
   const live = useLive({ role: "tv", onEvent, onPos, onMedia: setMedia });
   const st = live.state;
@@ -42,11 +45,6 @@ export default function Tv() {
     api<{ public_url: string }>("/api/config").then((c) => c.public_url && setJoinUrl(c.public_url)).catch(() => {});
   }, []);
 
-  // 1 Hz re-render for the progress bar
-  useEffect(() => {
-    const t = setInterval(() => setTick((x) => x + 1), 1000);
-    return () => clearInterval(t);
-  }, []);
 
   // keep the TV awake and the cursor out of the way
   useEffect(() => {
@@ -174,7 +172,7 @@ export default function Tv() {
             )}
           </aside>
 
-          <NowPlayingBar np={np} pos={np ? Math.min(getPos(), np.duration) : 0} />
+          <NowPlayingBar np={np} getPos={getPos} />
         </>
       )}
 
@@ -225,7 +223,15 @@ export default function Tv() {
   );
 }
 
-function NowPlayingBar({ np, pos }: { np: any; pos: number }) {
+function NowPlayingBar({ np, getPos }: { np: any; getPos: () => number }) {
+  // its own 1 Hz clock, so only this bar re-renders each second (not the whole TV)
+  const [pos, setPos] = useState(0);
+  useEffect(() => {
+    const read = () => setPos(np ? Math.floor(Math.min(getPos(), np.duration || Infinity)) : 0);
+    read();
+    const t = setInterval(read, 1000);
+    return () => clearInterval(t);
+  }, [np, getPos]);
   if (!np)
     return (
       <div className="tv-np idle">
