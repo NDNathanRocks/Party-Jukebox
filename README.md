@@ -53,4 +53,6 @@ cd server; ..\.venv\Scripts\python -m pytest -q          # 69 tests: rules, orde
 cd ..; .venv\Scripts\python sim\party_sim.py             # 3 simulated party hours with failures (~8 min)
 ```
 
-Latest results: link matching gave the guest the right song for **94%** of 168 real links, and was **98.7%** precise when it picked on its own ([report](docs/MATCH_REPORT.md)). The simulation ran with **0 s of silence and 0 autoplay intrusions**, and **no songs were lost** across player drops, agent drops and a server restart ([report](docs/SIM_REPORT.md)).
+Latest results: link matching gave the guest the right song for **94%** of 168 real links, and was **98.7%** precise when it picked on its own ([report](docs/MATCH_REPORT.md)).
+
+In the committed simulation run ([report](docs/SIM_REPORT.md)), across player drops, agent drops and a server restart, **no songs were lost**, the restore was exact, and the per-guest limit held. It also recorded **8 s of silence and 1 autoplay intrusion** while the agent was cut off from the cloud. That led to the agent's offline autopilot, which an integration test now covers (`test_agent_autopilot_when_cloud_unreachable`). The full rerun after that fix was stopped at 1h30 of 3h because the PC ran low on memory; up to then it showed 0 s of silence. Rerun it with `.venv\Scripts\python sim\party_sim.py`.
