@@ -274,10 +274,23 @@ class Conductor:
             self.resolver.unplayable.add(vid)
         alts: list[Track] = []
         if self.resolver:
-            try:
-                alts = await self.resolver.playable_alternatives(track)
-            except Exception as e:  # noqa: BLE001
-                log.warning("no alternatives for %s: %r", track.title, e)
+            # Search from the party PC first: what's blocked or even listed differs by country, and the
+            # cloud server isn't in the same one as the player.
+            searches = []
+            if self.link.connected:
+                from .catalog.agent_catalog import AgentCatalog
+
+                local = Resolver(AgentCatalog(self.link), self.resolver.spotify)
+                local.unplayable = self.resolver.unplayable
+                searches.append(local)
+            searches.append(self.resolver)
+            for r in searches:
+                try:
+                    alts = await r.playable_alternatives(track)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("alternative search for %s failed: %r", track.title, e)
+                if alts:
+                    break
         E = self.engine
         E.filler.tracks = [t for t in E.filler.tracks if t.video_id != vid]
         for item in [q for q in E.queue.values() if q.track.video_id == vid]:
