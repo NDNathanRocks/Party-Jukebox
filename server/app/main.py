@@ -105,9 +105,10 @@ class AnnounceBody(BaseModel):
 class Party:
     """Everything that makes up one running party. Created per app (tests make many)."""
 
-    def __init__(self, cfg: Settings, catalog=None, spotify=None, lyrics=None):
+    def __init__(self, cfg: Settings, catalog=None, spotify=None, lyrics=None, clock=time.time):
         self.cfg = cfg
-        self.engine = PartyEngine()
+        self.clock = clock
+        self.engine = PartyEngine(clock=clock)
         self.engine.fallback_url = cfg.fallback_url
         self.limiter = RateLimiter()
         self.link = AgentLink()
@@ -124,10 +125,11 @@ class Party:
             lyrics = LyricsService()
         self.hub = Hub(self.render)
         self.conductor = Conductor(self.engine, self.link, self.resolver, lyrics or None, self.hub.notify,
-                                   emit=self.hub.send, preload_seconds=cfg.preload_seconds)
+                                   emit=self.hub.send, preload_seconds=cfg.preload_seconds, clock=clock)
         self.host_tokens_issued = 0
         self.tasks: list[asyncio.Task] = []
         self.last_snapshot_version = -1
+        self.last_hint: str | None = None
 
     @staticmethod
     def _make_catalog(cfg: Settings):
@@ -173,6 +175,11 @@ class Party:
                 if self.link.connected and self.engine.version != self.last_snapshot_version:
                     if await self.link.send({"type": "snapshot", "data": self.engine.snapshot()}):
                         self.last_snapshot_version = self.engine.version
+                    hint = self.engine.next_hint()
+                    key = hint.video_id if hint else None
+                    if key != self.last_hint and await self.link.send(
+                            {"type": "next_hint", "track": hint.to_dict() if hint else None}):
+                        self.last_hint = key
             except Exception:  # noqa: BLE001
                 log.exception("snapshot failed")
 
@@ -251,9 +258,9 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "?"
 
 
-def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=None) -> FastAPI:
+def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=None, clock=time.time) -> FastAPI:
     cfg = cfg or default_settings
-    party = Party(cfg, catalog=catalog, spotify=spotify, lyrics=lyrics)
+    party = Party(cfg, catalog=catalog, spotify=spotify, lyrics=lyrics, clock=clock)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -581,6 +588,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             await ws.close(code=4400)
             return
         await party.link.attach(ws, hello)
+        party.last_hint = None  # resend the offline hint to the new connection
         log.info("agent connected: %s", {k: hello.get(k) for k in ("agent_version", "player", "player_connected")})
         snap = hello.get("snapshot")
         if snap and not E.guests and not E.queue:

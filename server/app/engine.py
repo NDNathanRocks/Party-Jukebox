@@ -80,6 +80,9 @@ class Filler:
         self.index = (self.index + 1) % len(self.tracks)
         return t
 
+    def peek(self) -> Track | None:
+        return self.tracks[self.index % len(self.tracks)] if self.tracks else None
+
     def to_dict(self) -> dict[str, Any]:
         return {"name": self.name, "source_url": self.source_url, "index": self.index,
                 "tracks": [t.to_dict() for t in self.tracks]}
@@ -388,10 +391,16 @@ class PartyEngine:
         else:
             # Something we didn't pick (host used the player directly, or autoplay).
             queued = next((q for q in self.queue.values() if q.track.video_id == track.video_id), None)
+            filler = next((t for t in self.filler.tracks if t.video_id == track.video_id), None)
             if queued:
                 del self.queue[queued.id]
                 np = NowPlaying(track=queued.track, source="guest", guest_id=queued.guest_id, item_id=queued.id,
                                 started_at=now, position_at=now)
+            elif filler:
+                # the agent played the filler on its own while the cloud was unreachable
+                if self.filler.peek() and self.filler.peek().video_id == filler.video_id:
+                    self.filler.next_track()
+                np = NowPlaying(track=filler, source="filler", started_at=now, position_at=now)
             else:
                 np = NowPlaying(track=track, source="external", started_at=now, position_at=now)
         self.now_playing = np
@@ -495,6 +504,17 @@ class PartyEngine:
             "announcement": self.announcement,
             "filler_name": self.filler.name,
         }
+
+    def next_hint(self) -> Track | None:
+        """What should play next if the player had to decide on its own (cloud unreachable)."""
+        if self.locked_next:
+            return self.locked_next.track
+        if self.locked_filler:
+            return self.locked_filler
+        ordered = self.ordered_queue()
+        if ordered:
+            return ordered[0].track
+        return self.filler.peek()
 
     def search_dupe_hint(self, video_id: str, title: str, artist: str) -> str | None:
         """Lightweight hint for search results: 'queued' / 'playing' / 'played'."""

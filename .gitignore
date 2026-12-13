@@ -11,3 +11,5 @@ agent/state/
 *.log
 .DS_Store
 .playwright-mcp/
+sim/.state/
+agent/agent.env

@@ -55,6 +55,8 @@ class Agent:
         self.server_connected = False
         self._send_lock = asyncio.Lock()
         self._stop = asyncio.Event()
+        self.next_hint: dict[str, Any] | None = None
+        self._autopilot_done: str | None = None
 
     # ---------------------------------------------------------------- I/O
     async def emit(self, msg: dict[str, Any]) -> None:
@@ -84,7 +86,7 @@ class Agent:
     # ---------------------------------------------------------------- run
     async def run(self) -> None:
         tasks = [asyncio.create_task(self.player.run(self.emit)), asyncio.create_task(self._server_loop()),
-                 asyncio.create_task(self._keepalive_loop())]
+                 asyncio.create_task(self._keepalive_loop()), asyncio.create_task(self._autopilot_loop())]
         try:
             await self._stop.wait()
         finally:
@@ -93,6 +95,31 @@ class Agent:
 
     def stop(self) -> None:
         self._stop.set()
+
+    async def _autopilot_loop(self) -> None:
+        """If the cloud is unreachable when a song is about to end, queue the next one ourselves.
+
+        The server keeps us told what should play next (``next_hint``), so the music never
+        stops and YouTube's autoplay never takes over during an internet blip.
+        """
+        while True:
+            await asyncio.sleep(1)
+            try:
+                if self.server_connected or not self.player.connected or not self.next_hint:
+                    continue
+                cur = self.player.current()
+                hint = self.next_hint
+                if not cur or not cur.get("is_playing") or not cur.get("duration"):
+                    continue
+                if hint["video_id"] in (cur["video_id"], self._autopilot_done):
+                    continue
+                lead = 12 * max(1.0, getattr(self.player, "speed", 1.0) / 6)  # mock players run fast
+                if cur["duration"] - cur["position"] <= lead:
+                    log.warning("cloud unreachable: queueing %s myself", hint.get("title"))
+                    await self.player.queue_next(**{k: hint.get(k) for k in ("video_id", "title", "artist", "duration", "thumbnail")})
+                    self._autopilot_done = hint["video_id"]
+            except Exception as e:  # noqa: BLE001
+                log.warning("autopilot failed: %r", e)
 
     async def _keepalive_loop(self) -> None:
         async with httpx.AsyncClient(timeout=30) as http:
@@ -150,6 +177,8 @@ class Agent:
                 self.save_snapshot(msg["data"])
             except Exception:  # noqa: BLE001
                 log.exception("could not save snapshot")
+        elif t == "next_hint":
+            self.next_hint = msg.get("track")
         elif t == "ping":
             await self.emit({"type": "pong", "t": msg.get("t")})
         elif t == "rpc":

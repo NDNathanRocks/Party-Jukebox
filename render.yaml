@@ -1,0 +1,27 @@
+# Render Blueprint (free plan). Secrets are "sync: false": you type them in the dashboard.
+services:
+  - type: web
+    name: party-jukebox
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: HOST_PIN
+        sync: false
+      - key: AGENT_TOKEN
+        generateValue: true
+      - key: SECRET_KEY
+        generateValue: true
+      - key: PUBLIC_URL
+        sync: false
+      - key: SPOTIFY_CLIENT_ID
+        sync: false
+      - key: SPOTIFY_CLIENT_SECRET
+        sync: false
+      - key: FALLBACK_URL
+        sync: false
+      - key: FILLER_URL
+        value: https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV

@@ -261,3 +261,19 @@ async def test_websocket_pushes_state(rig):
                     break
             else:
                 raise AssertionError("no state push after add")
+
+
+async def test_agent_autopilot_when_cloud_unreachable(rig):
+    """Internet drops at a song boundary: the agent queues the hinted next song itself."""
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "A")
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "wannabe")}, headers=a)
+        await wait_for(lambda: rig.player.cur and rig.player.cur["title"] == "Wannabe", msg="first plays")
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "toxic")}, headers=a)
+        await wait_for(lambda: (rig.agent.next_hint or {}).get("title") == "Toxic", timeout=8, msg="hint reaches agent")
+    await rig.stop_server()
+    await wait_for(lambda: not rig.agent.server_connected, msg="agent notices")
+    await rig.player.seek(rig.player.cur["duration"] - 4)
+    await wait_for(lambda: rig.player.cur["title"] == "Toxic", timeout=12, msg="agent played the hint itself")
+    assert not any(e[2].startswith("auto") for e in rig.player.log)
+    await rig.start_server()  # fixture teardown expects a running server
