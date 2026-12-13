@@ -1,0 +1,107 @@
+export interface TrackLite {
+  ref?: string;
+  video_id: string | null;
+  title: string;
+  artist: string;
+  duration: number;
+  thumbnail: string | null;
+  album?: string | null;
+  status?: "queued" | "playing" | "played" | null;
+  too_long?: boolean;
+}
+
+export interface QueueItem extends TrackLite {
+  id: string;
+  added_by: string | null;
+  score: number;
+  up: number;
+  down: number;
+  pinned?: boolean;
+  locked?: boolean;
+  filler?: boolean;
+  festive?: boolean;
+  my_vote?: number;
+  mine?: boolean;
+  guest_id?: string;
+}
+
+export interface NowPlaying extends TrackLite {
+  source: "guest" | "filler" | "external";
+  added_by: string | null;
+  position: number;
+  position_at: number;
+  is_playing: boolean;
+  skip_votes: number;
+  skip_needed: number;
+  i_voted_skip: boolean;
+  festive?: boolean;
+}
+
+export interface LyricLine {
+  t: number;
+  text: string;
+  words?: { t: number; w: string }[];
+}
+
+export interface Media {
+  video_id: string;
+  ready: boolean;
+  lyrics: { synced: LyricLine[] | null; plain: string | null; instrumental: boolean } | null;
+  video: { video_id: string; duration: number; synced: boolean; offset: number } | null;
+}
+
+export interface PlayerStatus {
+  agent: boolean;
+  player: boolean;
+  player_kind?: string;
+  host_paused?: boolean;
+  last_error?: string;
+  online?: boolean;
+}
+
+export interface PartyState {
+  version: number;
+  server_time: number;
+  now_playing: NowPlaying | null;
+  queue: QueueItem[];
+  rules: {
+    max_waiting_per_guest: number;
+    max_song_minutes: number;
+    christmas_only: boolean;
+    allow_downvotes: boolean;
+    adds_paused: boolean;
+    tv_mode: "video_lyrics" | "lyrics" | "video" | "info";
+    lyrics_size: "s" | "m" | "l" | "xl";
+  };
+  active_guests: number;
+  fallback: { show: boolean; url: string };
+  announcement: string;
+  filler_name: string;
+  player: PlayerStatus;
+  me?: { name: string; muted: boolean; banned: boolean; waiting: number } | null;
+  media?: Media | null;
+  // host only
+  rules_full?: Record<string, number | boolean | string>;
+  guests?: { id: string; name: string; muted: boolean; banned: boolean; active: boolean; waiting: number }[];
+  filler?: { name: string; url: string; count: number };
+  fallback_url?: string;
+  clients?: { guest: number; tv: number };
+}
+
+export interface PartyEvent {
+  type: "event";
+  kind: "added" | "now_playing" | "skipped";
+  title: string;
+  artist?: string;
+  by?: string | null;
+  thumbnail?: string | null;
+}
+
+export interface PosMsg {
+  type: "pos";
+  video_id: string;
+  position: number;
+  position_at: number;
+  is_playing: boolean;
+  server_time: number;
+}

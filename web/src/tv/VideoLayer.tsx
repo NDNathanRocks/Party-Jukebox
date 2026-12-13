@@ -1,0 +1,194 @@
+// Muted official music video behind everything, kept in sync with the real audio position.
+// Falls back to ambient album art when the video can't be embedded, shows an ad,
+// or its length doesn't line up with the audio (we never show out-of-sync lips).
+import { useEffect, useRef, useState } from "react";
+import type { Media } from "../shared/types";
+
+declare global {
+  interface Window {
+    YT?: any;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let apiPromise: Promise<any> | null = null;
+function loadYT(): Promise<any> {
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  if (!apiPromise) {
+    apiPromise = new Promise((resolve, reject) => {
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        prev?.();
+        resolve(window.YT);
+      };
+      const s = document.createElement("script");
+      s.src = "https://www.youtube.com/iframe_api";
+      s.onerror = () => {
+        apiPromise = null;
+        reject(new Error("yt api failed"));
+      };
+      document.head.appendChild(s);
+    });
+  }
+  return apiPromise;
+}
+
+const HARD_SEEK = 0.7; // seconds of drift before we jump
+const SOFT = 0.12; // drift we nudge with playback rate
+
+export function VideoLayer({
+  media,
+  audioVideoId,
+  getAudioPos,
+  playing,
+  enabled,
+  onShowing,
+}: {
+  media: Media | null | undefined;
+  audioVideoId: string | null;
+  getAudioPos: () => number;
+  playing: boolean;
+  enabled: boolean;
+  onShowing: (showing: boolean) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const player = useRef<any>(null);
+  const ready = useRef(false);
+  const current = useRef<string | null>(null);
+  const failed = useRef<Set<string>>(new Set());
+  const badSince = useRef<number | null>(null);
+  const badTotal = useRef(0);
+  const [showing, setShowing] = useState(false);
+  const [isReady, setIsReady] = useState(false);
+  const getPos = useRef(getAudioPos);
+  getPos.current = getAudioPos;
+
+  const video = media && media.video_id === audioVideoId ? media.video : null;
+  const wantId = enabled && video && video.synced && !failed.current.has(video.video_id) ? video.video_id : null;
+
+  useEffect(() => onShowing(showing), [showing, onShowing]);
+
+  // create the player once
+  useEffect(() => {
+    let alive = true;
+    loadYT()
+      .then((YT) => {
+        if (!alive || !host.current) return;
+        const el = document.createElement("div");
+        host.current.appendChild(el);
+        player.current = new YT.Player(el, {
+          width: "100%",
+          height: "100%",
+          playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, rel: 0, playsinline: 1 },
+          events: {
+            onReady: () => {
+              ready.current = true;
+              player.current.mute();
+              setIsReady(true);
+            },
+            onError: () => {
+              if (current.current) failed.current.add(current.current);
+              setShowing(false);
+            },
+          },
+        });
+      })
+      .catch(() => {
+        /* no video, art only */
+      });
+    return () => {
+      alive = false;
+      try {
+        player.current?.destroy();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, []);
+
+  // switch videos
+  useEffect(() => {
+    const p = player.current;
+    if (!isReady || !p) return;
+    if (!wantId) {
+      setShowing(false);
+      if (current.current) {
+        try {
+          p.stopVideo();
+        } catch {
+          /* ignore */
+        }
+      }
+      current.current = null;
+      return;
+    }
+    if (current.current !== wantId) {
+      current.current = wantId;
+      badSince.current = null;
+      badTotal.current = 0;
+      setShowing(false);
+      p.loadVideoById({ videoId: wantId, startSeconds: Math.max(0, getPos.current() + (video?.offset ?? 0) + 0.4) });
+      p.mute();
+    }
+  }, [wantId, video?.offset, isReady]);
+
+  // sync loop
+  useEffect(() => {
+    const t = setInterval(() => {
+      const p = player.current;
+      const id = current.current;
+      if (!p || !ready.current || !id || !video) return;
+      let state = -1,
+        cur = 0,
+        dur = 0;
+      try {
+        state = p.getPlayerState();
+        cur = p.getCurrentTime();
+        dur = p.getDuration();
+      } catch {
+        return;
+      }
+      const target = getPos.current() + (video.offset ?? 0);
+      if (!playing) {
+        if (state === 1) p.pauseVideo();
+      } else if (state === 2 || state === 5 || state === -1) {
+        p.playVideo();
+      }
+      // An ad or a different cut shows up as a duration that doesn't match.
+      const durOk = dur > 0 && Math.abs(dur - video.duration) <= 3;
+      const drift = cur - target;
+      if (state === 1 && durOk) {
+        if (Math.abs(drift) > HARD_SEEK) {
+          p.seekTo(target + 0.25, true);
+        } else if (Math.abs(drift) > SOFT) {
+          p.setPlaybackRate(drift > 0 ? 0.75 : 1.25);
+        } else if (p.getPlaybackRate() !== 1) {
+          p.setPlaybackRate(1);
+        }
+      }
+      const healthy = state === 1 && durOk && Math.abs(drift) < 0.5 && target < video.duration - 1;
+      const now = Date.now();
+      if (healthy) {
+        badSince.current = null;
+        setShowing(true);
+      } else if (playing) {
+        badSince.current ??= now;
+        if (now - badSince.current > 1200) setShowing(false);
+        badTotal.current += 0.25;
+        if (badTotal.current > 25 && !showing) {
+          // give up on this video for this song: art mode
+          failed.current.add(id);
+          current.current = null;
+          try {
+            p.stopVideo();
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }, 250);
+    return () => clearInterval(t);
+  }, [video, playing, showing]);
+
+  return <div className={`tv-video${showing ? " on" : ""}`} ref={host} aria-hidden />;
+}

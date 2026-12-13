@@ -1,0 +1,248 @@
+.h-app {
+  position: relative;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: calc(44px + env(safe-area-inset-top)) 14px 80px;
+}
+.h-app > .garland {
+  height: 34px;
+}
+.h-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 12px;
+}
+.h-head h1,
+.h-login h1 {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 28px;
+  margin: 0;
+  color: var(--gold);
+}
+.h-link {
+  color: var(--sage);
+  font-weight: 600;
+  padding: 8px;
+}
+.h-card {
+  background: rgba(11, 31, 23, 0.65);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.h-card h2 {
+  font-size: 17px;
+  margin: 0 0 10px;
+}
+.h-card.h-alert {
+  border-color: var(--red);
+  background: rgba(200, 71, 61, 0.12);
+}
+.h-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.h-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.h-dot i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 3px var(--red-soft);
+}
+.h-dot.on i {
+  background: #6fcf8f;
+  box-shadow: 0 0 0 3px rgba(111, 207, 143, 0.2);
+}
+.h-dim {
+  color: var(--sage);
+  font-size: 14px;
+}
+.h-warn {
+  width: 100%;
+  margin: 4px 0 0;
+  color: #f7dc98;
+  font-size: 14px;
+}
+.h-err {
+  color: #f3b6af;
+}
+.h-err.small {
+  width: 100%;
+  margin: 0;
+  font-size: 13px;
+}
+.h-np {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.h-np .art {
+  width: 56px;
+  height: 56px;
+}
+.h-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.h-row .btn {
+  flex: 1;
+}
+.h-row .h-input + .btn {
+  flex: none;
+}
+.h-wide {
+  width: 100%;
+  margin-top: 10px;
+}
+.h-field {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 14px;
+  color: var(--sage);
+}
+.h-field input[type="range"] {
+  width: 100%;
+  accent-color: var(--gold);
+  height: 28px;
+}
+.h-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.h-field-row > span:first-child {
+  flex: 1;
+}
+.h-input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: var(--r-md);
+  border: 1px solid rgba(233, 240, 234, 0.16);
+  background: var(--pine);
+  font-size: 16px;
+  outline: none;
+}
+.h-input:focus {
+  border-color: var(--gold);
+}
+.h-num {
+  width: 76px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(233, 240, 234, 0.16);
+  background: var(--pine);
+  font-size: 16px;
+  text-align: center;
+}
+.h-switch {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--gold);
+}
+.h-seg {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.h-seg.small {
+  display: flex;
+}
+.h-seg button {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  background: rgba(233, 240, 234, 0.07);
+  font-weight: 600;
+}
+.h-seg button.on {
+  background: var(--gold);
+  color: var(--pine);
+}
+.h-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.h-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.h-li-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.h-li-text b,
+.h-li-text span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.h-li-actions {
+  display: flex;
+  gap: 6px;
+}
+.h-li-actions button {
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(233, 240, 234, 0.08);
+  font-weight: 600;
+  font-size: 14px;
+}
+.h-li-actions button.bad {
+  color: #f3b6af;
+}
+.h-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  padding: 12px 18px;
+  border-radius: var(--r-md);
+  background: #f6edd6;
+  color: var(--pine);
+  font-weight: 700;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  z-index: 40;
+}
+.h-toast.bad {
+  background: #f8d6d1;
+  color: #4a1410;
+}
+.h-login {
+  position: relative;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.h-login form {
+  width: 100%;
+  max-width: 340px;
+  display: grid;
+  gap: 14px;
+  text-align: center;
+}

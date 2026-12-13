@@ -1,0 +1,159 @@
+:root {
+  --evergreen: #10281e;
+  --pine: #0b1f17;
+  --pine-2: #163628;
+  --gold: #f2c14e;
+  --gold-soft: rgba(242, 193, 78, 0.16);
+  --red: #c8473d;
+  --red-soft: rgba(200, 71, 61, 0.18);
+  --frost: #e9f0ea;
+  --sage: #8fa89a;
+  --line: rgba(233, 240, 234, 0.1);
+  --serif: "Young Serif", Georgia, "Times New Roman", serif;
+  --sans: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --r-sm: 8px;
+  --r-md: 14px;
+  --r-lg: 22px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--evergreen);
+  color: var(--frost);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+img {
+  display: block;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- string lights ---------- */
+.garland {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 46px;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 5;
+}
+.garland path {
+  fill: none;
+  stroke: rgba(10, 20, 14, 0.9);
+  stroke-width: 1.6;
+}
+.garland .bulb {
+  transform-box: fill-box;
+  transform-origin: center top;
+}
+.garland .glow {
+  opacity: 0.55;
+  filter: blur(5px);
+}
+.garland.twinkle .bulb {
+  animation: twinkle var(--dur, 5s) ease-in-out var(--delay, 0s) infinite;
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* ---------- shared bits ---------- */
+.art {
+  background: var(--pine-2) center / cover no-repeat;
+  border-radius: var(--r-sm);
+  flex: none;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-weight: 700;
+  background: var(--gold);
+  color: var(--pine);
+  transition: transform 0.15s var(--ease), opacity 0.2s;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn[disabled] {
+  opacity: 0.5;
+}
+.btn.ghost {
+  background: rgba(233, 240, 234, 0.08);
+  color: var(--frost);
+}
+.btn.danger {
+  background: var(--red);
+  color: #fff;
+}
+
+.spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(233, 240, 234, 0.2);
+  border-top-color: var(--gold);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
