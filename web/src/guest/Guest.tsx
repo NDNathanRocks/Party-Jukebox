@@ -66,7 +66,7 @@ export default function Guest() {
     const next = item.my_vote === value ? 0 : value;
     setVoteOverride((v) => ({ ...v, [item.id]: next }));
     try {
-      await api("/api/vote", { body: { item_id: item.id, value: next } });
+      await api("/api/vote", { body: { item_id: item.id, value: next }, retry: true }); // sets a value: safe to repeat
     } catch (e) {
       setVoteOverride((v) => {
         const c = { ...v };
@@ -166,7 +166,7 @@ function Join({ onJoined }: { onJoined: (g: GuestIdentity) => void }) {
 
 /* ----------------------------------------------------------- now playing */
 
-function NowPlayingCard({ st, offset, onErr, say }: { st: PartyState | null; offset: number; onErr: (e: unknown) => void; say: (t: string) => void }) {
+function NowPlayingCard({ st, offset, onErr, say }: { st: PartyState | null; offset: number; onErr: (e: unknown) => void; say: (t: string, tone?: "ok" | "warn") => void }) {
   const np = st?.now_playing;
   const [, force] = useState(0);
   useEffect(() => {
@@ -196,8 +196,11 @@ function NowPlayingCard({ st, offset, onErr, say }: { st: PartyState | null; off
   const skip = async () => {
     setBusy(true);
     try {
-      const r = await api<{ skipped: boolean }>("/api/skip", { body: { on: !np.i_voted_skip } });
+      const r = await api<{ skipped: boolean; pending?: boolean; message?: string }>("/api/skip", {
+        body: { on: !np.i_voted_skip, video_id: np.video_id },
+      });
       if (r.skipped) say("Skipped. On to the next one!");
+      else if (r.message) say(r.message, r.pending ? "ok" : "warn");
     } catch (e) {
       onErr(e);
     } finally {

@@ -24,6 +24,10 @@ class MockPlayer:
         self.chaos = chaos  # probability per second of a simulated disconnect
         self.autoplay = autoplay
         self.unplayable: set[str] = set()  # ids that behave like region-blocked songs in Pear
+        # ids YouTube Music accepts into the queue but then silently skips (a region block that only
+        # shows when the song's turn comes); play_now can't start them either
+        self.silent_dead: set[str] = set()
+        self.fail_next_commands = 0  # make the next N play_now/next commands fail (a hiccup)
         self.rng = random.Random(seed)
         self.connected = False
         self.queue: list[dict[str, Any]] = []  # tracks after the current one
@@ -83,6 +87,8 @@ class MockPlayer:
     async def _advance(self) -> None:
         if self.cur:
             self.log.append((time.time(), "end", self.cur["video_id"]))
+        while self.queue and self.queue[0]["video_id"] in self.silent_dead:
+            self.queue.pop(0)  # YouTube Music skips the dead entry without a word
         if self.queue:
             self.cur = self.queue.pop(0)
         elif self.autoplay and self.cur:
@@ -116,14 +122,23 @@ class MockPlayer:
         self._check_playable(video_id)
         self.queue.insert(0, self._meta(video_id, meta))
 
+    def _hiccup(self) -> None:
+        if self.fail_next_commands > 0:
+            self.fail_next_commands -= 1
+            raise PlayerError("player did not respond")
+
     async def play_now(self, video_id: str, **meta: Any) -> None:
         self._require()
+        self._hiccup()
         self._check_playable(video_id)
         self.queue.insert(0, self._meta(video_id, meta))
         await self._advance()
+        if video_id in self.silent_dead:
+            raise PlayerError("player did not start the song")
 
     async def next(self) -> None:
         self._require()
+        self._hiccup()
         await self._advance()
 
     async def play(self) -> None:

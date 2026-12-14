@@ -251,11 +251,16 @@ class PearPlayer:
         self._pairs_task = asyncio.create_task(go())
 
     # ----------------------------------------------------------- commands
-    async def _wait_for_video(self, video_id: str, timeout: float) -> bool:
+    async def _wait_for_video(self, video_id: str, timeout: float, give_up_on_other: bool = False) -> bool:
+        """Wait for video_id to start. With give_up_on_other, stop as soon as a different song starts: YouTube
+        Music skipped ours (or went somewhere else), so waiting out the timeout only keeps the room waiting."""
         end = time.time() + timeout
+        before = self._last_video
         while time.time() < end:
             if self._last_video == video_id:
                 return True
+            if give_up_on_other and self._last_video not in (before, video_id):
+                return False
             self._changed.clear()
             try:
                 await asyncio.wait_for(self._changed.wait(), timeout=max(0.05, end - time.time()))
@@ -300,12 +305,29 @@ class PearPlayer:
             await self._jump_to(video_id)
         else:
             await self._req("POST", "/next")
-        if not await self._wait_for_video(video_id, 6):
+        if not await self._wait_for_video(video_id, 6, give_up_on_other=True):
             log.warning("play_now: %s didn't start via next; jumping by index", video_id)
             await self._jump_to(video_id)
-            if not await self._wait_for_video(video_id, 6):
+            if not await self._wait_for_video(video_id, 5, give_up_on_other=True):
+                await self._check_inserted(video_id)  # dead by now? then say so ("unplayable: ...")
                 raise PlayerError("player did not start the song")
         await self._req("POST", "/play")
+        self._spawn_cleanup(video_id)
+
+    def _spawn_cleanup(self, video_id: str) -> None:
+        """A song handed earlier as "next" and then started directly sits in Pear's queue twice in a row: take
+        the spare copy out so it doesn't play again straight after."""
+        async def go() -> None:
+            try:
+                await asyncio.sleep(1.0)
+                q = await self._queue()
+                ids, sel = queue_video_ids(q)
+                if 0 <= sel < len(ids) - 1 and ids[sel] == video_id and ids[sel + 1] == video_id:
+                    await self._req("DELETE", f"/queue/{sel + 1}")
+            except Exception as e:  # noqa: BLE001 - tidy-up only
+                log.debug("queue tidy-up failed: %s", e)
+
+        self._cleanup_task = asyncio.create_task(go())
 
     async def _jump_to(self, video_id: str) -> None:
         r = await self._req("GET", "/queue")

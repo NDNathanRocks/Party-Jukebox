@@ -336,3 +336,109 @@ async def test_search_uses_the_party_pcs_catalogue_when_connected(rig):
         res = (await c.get("/api/search", params={"q": "jingle bell rock"}, headers=a)).json()["results"]
         assert res[0]["title"] == "Jingle Bell Rock"
     await rig.start_agent()  # for the fixture's teardown
+
+
+async def test_silently_skipped_handoff_does_not_strand_the_queue(rig):
+    """Party night, Dec 13: a filler song was region-blocked in a way YouTube Music only shows when its turn
+    comes. It skipped it, autoplay ran for 7 songs and the guests' songs never played, because the server
+    kept waiting for the song it had handed over. A hand-off the player skips must not block anything."""
+    from app.catalog import fake
+
+    E = rig.party.engine
+    dead = fake.track_for("My Only Wish (This Year)", "Britney Spears", 255)
+    rig.player.silent_dead.add(dead.video_id)
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "sleigh ride")}, headers=a)
+        await wait_for(lambda: rig.player.cur and rig.player.cur["title"] == "Sleigh Ride", msg="first plays")
+        await wait_for(lambda: E.now_playing is not None, msg="server sees track")
+        E.filler.tracks = [dead, fake.track_for("White Christmas", "Bing Crosby", 177)]
+        E.filler.index = 0
+        await rig.player.seek(rig.player.cur["duration"] - 13)
+        await wait_for(lambda: rig.party.conductor.handed == dead.video_id, timeout=6, msg="dead filler handed")
+        # a guest adds a song while the dead one is the hand-off
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "blue christmas")}, headers=a)
+        await rig.player.seek(rig.player.cur["duration"] - 1)
+        await wait_for(lambda: rig.player.cur["title"] != "Sleigh Ride", timeout=5, msg="song ends")
+        # the guest's song replaces autoplay within seconds, not after it (or 7 of them) finish
+        await wait_for(lambda: rig.player.cur["title"] == "Blue Christmas", timeout=12, msg="guest song plays")
+        assert rig.party.conductor.handed is None
+        # the dead song is dropped from the party playlist
+        assert all(t.video_id != dead.video_id for t in E.filler.tracks)
+
+
+async def test_autoplay_after_our_song_is_replaced_by_the_party_playlist(rig):
+    from app.catalog import fake
+
+    E = rig.party.engine
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "sleigh ride")}, headers=a)
+        await wait_for(lambda: rig.player.cur and rig.player.cur["title"] == "Sleigh Ride", msg="first plays")
+        await wait_for(lambda: E.now_playing is not None, msg="server sees track")
+        rig.party.conductor.host_paused = True  # nobody hands anything: the player falls into autoplay
+        await rig.player.seek(rig.player.cur["duration"] - 1)
+        await wait_for(lambda: rig.player.cur["title"].startswith("Autoplay"), timeout=5, msg="autoplay")
+        E.filler.tracks = [fake.track_for("White Christmas", "Bing Crosby", 177)]
+        rig.party.conductor.host_paused = False
+        await wait_for(lambda: rig.player.cur["title"] == "White Christmas", timeout=10, msg="filler replaces autoplay")
+
+
+async def test_two_guests_crossing_the_skip_line_together_skip_once(rig):
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        hs = [await join(c, n) for n in ("A", "B", "C")]
+        for h, q in zip(hs, ("sleigh ride", "blue christmas", "white christmas")):
+            await c.post("/api/add", json={"ref": await search_ref(c, h, q)}, headers=h)
+        await wait_for(lambda: rig.player.cur and rig.player.cur["title"] == "Sleigh Ride", msg="first plays")
+        await wait_for(lambda: rig.party.engine.now_playing is not None, msg="server sees track")
+        vid = rig.party.engine.now_playing.track.video_id
+        await c.post("/api/skip", json={"on": True, "video_id": vid}, headers=hs[0])
+        r1, r2 = await asyncio.gather(
+            c.post("/api/skip", json={"on": True, "video_id": vid}, headers=hs[1]),
+            c.post("/api/skip", json={"on": True, "video_id": vid}, headers=hs[2]),
+        )
+        assert r1.json()["skipped"] or r2.json()["skipped"]
+        await asyncio.sleep(1.5)
+        assert rig.player.cur["title"] in ("Blue Christmas", "White Christmas")
+        starts = [e for e in rig.player.log if e[1] == "start"]
+        assert len(starts) == 2, starts  # Sleigh Ride, then exactly one skip
+        # a late vote for a song that's already gone doesn't skip the new one
+        r = await c.post("/api/skip", json={"on": True, "video_id": vid}, headers=hs[0])
+        assert r.json()["skipped"] is False
+        assert len([e for e in rig.player.log if e[1] == "start"]) == 2
+
+
+async def test_vote_skip_that_hits_a_player_hiccup_is_retried(rig):
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        hs = [await join(c, n) for n in ("A", "B")]
+        await c.post("/api/add", json={"ref": await search_ref(c, hs[0], "sleigh ride")}, headers=hs[0])
+        await c.post("/api/add", json={"ref": await search_ref(c, hs[1], "blue christmas")}, headers=hs[1])
+        await wait_for(lambda: rig.player.cur and rig.player.cur["title"] == "Sleigh Ride", msg="first plays")
+        await wait_for(lambda: rig.party.engine.now_playing is not None, msg="server sees track")
+        rig.player.fail_next_commands = 1
+        await c.post("/api/skip", json={"on": True}, headers=hs[0])
+        await c.post("/api/skip", json={"on": True}, headers=hs[1])
+        # nobody has to tap again: the server keeps at it
+        await wait_for(lambda: rig.player.cur["title"] == "Blue Christmas", timeout=12, msg="skip retried")
+
+
+async def test_guest_song_the_player_silently_skips_is_retried_then_taken_out(rig):
+    from app.catalog import fake
+
+    E = rig.party.engine
+    dead = fake.track_for("Santa Baby", "Eartha Kitt", 206)
+    rig.player.silent_dead.add(dead.video_id)
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a, b = await join(c, "Ana"), await join(c, "Ben")
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "sleigh ride")}, headers=a)
+        await wait_for(lambda: rig.player.cur and rig.player.cur["title"] == "Sleigh Ride", msg="first plays")
+        await c.post("/api/add", json={"ref": "yt:" + dead.video_id}, headers=b)
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "blue christmas")}, headers=a)
+        await wait_for(lambda: E.now_playing is not None, msg="server sees track")
+        await rig.player.seek(rig.player.cur["duration"] - 13)
+        await wait_for(lambda: rig.party.conductor.handed == dead.video_id, timeout=6, msg="dead song handed")
+        await rig.player.seek(rig.player.cur["duration"] - 1)
+        await wait_for(lambda: rig.player.cur["title"] == "Blue Christmas", timeout=15, msg="next guest song plays")
+        st = (await c.get("/api/state", headers=a)).json()
+        assert all(q["video_id"] != dead.video_id for q in st["queue"])
+        assert rig.party.conductor.handed is None

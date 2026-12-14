@@ -63,6 +63,7 @@ class ItemBody(BaseModel):
 
 class SkipBody(BaseModel):
     on: bool = True
+    video_id: str | None = Field(default=None, max_length=64)  # the song the guest was looking at
 
 
 class PinBody(BaseModel):
@@ -427,14 +428,20 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         gid = guest(request, x_guest_id)
         limit("skip", gid)
         np = E.now_playing
+        if body.video_id and (not np or np.track.video_id != body.video_id):
+            E.touch(gid)  # a late tap for a song that's already gone: never skip the next one by accident
+            return {"ok": True, "skipped": False, "message": "That song already changed."}
         reached = E.vote_skip(gid, body.on)
         party.hub.notify()
         if reached and body.on and np:
-            await party.hub.send({"type": "event", "kind": "skipped", "title": np.track.title}, ("tv", "host", "guest"))
             try:
-                await party.conductor.skip("vote")
+                done = await party.conductor.skip("vote", video_id=np.track.video_id)
             except RuleError as e:
-                return {"ok": True, "skipped": False, "message": e.message}
+                # the conductor keeps retrying this skip on its own; nobody needs to tap again
+                return {"ok": True, "skipped": False, "pending": True, "message": e.message}
+            if done:
+                await party.hub.send({"type": "event", "kind": "skipped", "title": np.track.title},
+                                     ("tv", "host", "guest"))
             return {"ok": True, "skipped": True}
         return {"ok": True, "skipped": False}
 

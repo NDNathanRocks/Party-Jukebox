@@ -37,6 +37,11 @@ class Conductor:
         self.preload = preload_seconds
         self.clock = clock
         self.handed: str | None = None  # video id given to the player as "next"
+        self.handed_track: Track | None = None
+        self.misses: dict[str, int] = {}  # video id -> times the player was given it but didn't play it
+        self.skip_for: str | None = None  # a skip of this (current) video id is owed: retried until it happens
+        self.skip_tries = 0
+        self._skip_lock = asyncio.Lock()
         self.handed_at = 0.0
         self.last_cmd_at = 0.0
         self.host_paused = False
@@ -161,8 +166,17 @@ class Conductor:
             album=msg.get("album") or (known.album if known else None),
             thumbnail=msg.get("thumbnail") or (known.thumbnail if known else None),
         )
+        missed: Track | None = None
         if self.handed == vid:
             self.handed = None
+        elif self.handed:
+            # We handed the player a song and it played something else: usually YouTube Music silently
+            # skipping an entry it can't play here. Never wait on it: the pick stays locked and is handed
+            # again (play_now, which checks), and a second miss means it's unplayable.
+            missed = self.handed_track
+            log.warning("handed %s but the player started %s", self.handed, vid)
+            self.handed = None
+        self.skip_for, self.skip_tries = None, 0
         prev_source = np.source if np else None
         np = self.engine.track_started(track)
         np.position = float(msg.get("position") or 0)
@@ -170,9 +184,13 @@ class Conductor:
         self.stopped_since = None
         # Only YouTube's autoplay sneaking in after one of *our* songs gets replaced;
         # a song the host starts by hand in Pear is left to finish.
-        self.external_since = (self.clock() if np.source == "external" and prev_source in ("guest", "filler")
+        # (or autoplay that came in while we were already replacing autoplay)
+        self.external_since = (self.clock() if np.source == "external"
+                               and (prev_source in ("guest", "filler") or missed or self.external_since)
                                else None)
         self.notify()
+        if missed:
+            await self._missed(missed)
         self._spawn(self._load_media(np.track))
         if np.source == "guest" and self.emit:
             name = self.engine.guest_name(np.guest_id)
@@ -208,13 +226,23 @@ class Conductor:
                     await self._start_something("player stopped at end")
             return
         self.stopped_since = None
-        if np.source == "external" and self.external_since and now - self.external_since > 3:
-            # Autoplay or a manual pick. If guests are waiting, they win.
-            if self.engine.queue or self.engine.locked_next:
-                self.external_since = None
-                await self._start_something("autoplay replaced by guest queue")
+        if self.skip_for == np.track.video_id and now - self.last_cmd_at > 5 and not self._skip_lock.locked():
+            # A skip the room asked for didn't go through (player hiccup): keep at it, a few times.
+            if self.skip_tries < 4:
+                log.info("retrying skip of %s", np.track.title)
+                try:
+                    await self.skip("retry")
+                except RuleError:
+                    pass
                 return
-            self.external_since = None
+            self.skip_for = None
+        if np.source == "external" and self.external_since and now - self.external_since > 2:
+            # Autoplay sneaking in after our song. Anything of ours wins: guests' songs, else the party playlist.
+            if self.engine.next_hint() is None:
+                self.external_since = None  # nothing of ours to play: let it run
+            elif await self._start_something("autoplay replaced"):
+                self.external_since = None
+                return
         if self.handed is None and rem <= self.preload:
             nxt = self.engine.take_next()
             if nxt:
@@ -226,18 +254,21 @@ class Conductor:
             if nxt:
                 await self._hand(nxt[0], "play_now")
 
-    async def _start_something(self, why: str) -> None:
-        if self.clock() - self.last_cmd_at < 6:
-            return  # give the last command time to land
+    async def _start_something(self, why: str) -> bool:
+        """Start our next pick now. False if it's too soon after the last command, or nothing was started."""
+        if self.clock() - self.last_cmd_at < 4:
+            return False  # give the last command time to land
         nxt = self.engine.take_next()
         if not nxt:
-            return
+            return False
         log.info("starting %s (%s)", nxt[0].title, why)
-        await self._hand(nxt[0], "play_now")
+        return await self._hand(nxt[0], "play_now")
 
     async def _hand(self, track: Track, action: str) -> bool:
         async with self._busy:
             self.last_cmd_at = self.clock()
+            if action == "play_now":
+                self.handed = None  # whatever was handed before is bypassed on purpose, not missed
             self._spawn(self._load_media(track, prefetch=True))
             try:
                 rep = await self.link.command(action, timeout=20 if action == "play_now" else 8,
@@ -251,16 +282,20 @@ class Conductor:
                 self.notify()
                 return False
             if not rep.get("ok"):
-                self.last_error = f"{action} rejected: {rep.get('error')}"
+                err = str(rep.get("error") or "")
+                self.last_error = f"{action} rejected: {err}"
                 log.warning(self.last_error)
                 self._release_handed(track.video_id)
-                if "unplayable" in str(rep.get("error") or ""):
+                if "unplayable" in err:
                     await self._on_unplayable(track)
+                elif "did not start" in err:
+                    await self._missed(track)
                 self.notify()
                 return False
             np = self.engine.now_playing
             # The player may report the track start before the ack arrives.
             self.handed = None if (np and np.track.video_id == track.video_id) else track.video_id
+            self.handed_track = track
             self.handed_at = self.clock()
             self.last_error = ""
             self.notify()
@@ -307,35 +342,64 @@ class Conductor:
                                      "artist": track.artist}, ("tv", "host", "guest"))
         self.notify()
 
+    async def _missed(self, track: Track) -> None:
+        """The player was given this song and didn't play it. A party-playlist song is just dropped; a guest's
+        song goes back on top of the queue for one more go (play_now checks), and a second miss means it
+        can't play here: swap in another upload, or take it out."""
+        vid = track.video_id
+        n = self.misses[vid] = self.misses.get(vid, 0) + 1
+        if len(self.misses) > 500:
+            self.misses.pop(next(iter(self.misses)))
+        E = self.engine
+        E.release_locked()
+        guests = any(q.track.video_id == vid for q in E.queue.values())
+        if not guests:
+            log.warning("party playlist song %s (%s) didn't play: dropping it", track.title, vid)
+            E.filler.tracks = [t for t in E.filler.tracks if t.video_id != vid]
+        elif n >= 2:
+            log.warning("%s (%s) didn't start twice: treating it as unplayable", track.title, vid)
+            await self._on_unplayable(track)
+        self.notify()
+
     def _release_handed(self, video_id: str | None = None) -> None:
         self.handed = None
         self.engine.release_locked()
 
     # --------------------------------------------------------- host/guest
-    async def skip(self, reason: str = "host") -> None:
+    async def skip(self, reason: str = "host", video_id: str | None = None) -> bool:
+        """Skip the current song. Returns False if it had already changed (someone else's skip won)."""
         if not self.ready:
             raise RuleError("player_offline", "The player is offline right now.")
-        if self.handed:
-            # The next song is already in the player's queue right after this one.
-            rep = await self.link.command("next")
-            if not rep.get("ok"):
-                raise RuleError("player_error", "The player didn't respond. Try again.")
-        else:
-            ok, tried = False, 0
-            nxt = self.engine.take_next()
-            while nxt and not ok and tried < 4:
-                tried += 1
-                ok = await self._hand(nxt[0], "play_now")
-                if not ok and "unplayable" not in self.last_error:
-                    break
-                if not ok:
-                    nxt = self.engine.take_next()  # the swapped-in copy, or whatever is next
+        np = self.engine.now_playing
+        target = video_id or (np.track.video_id if np else None)
+        async with self._skip_lock:
+            np = self.engine.now_playing
+            if target and (not np or np.track.video_id != target):
+                return False  # already moved on: never skip the song after it too
+            if np:
+                self.skip_for = np.track.video_id
+                self.skip_tries += 1
+            await self._skip_now()
+            log.info("skipped (%s)", reason)
+            return True
+
+    async def _skip_now(self) -> None:
+        # Always start our pick ourselves (play_now checks it started). Pressing the player's "next" trusts
+        # whatever its queue holds, which is how a silently skipped hand-off turned into a run of autoplay.
+        ok, tried = False, 0
+        nxt = self.engine.take_next()
+        while nxt and not ok and tried < 4:
+            tried += 1
+            ok = await self._hand(nxt[0], "play_now")
+            if not ok and "unplayable" not in self.last_error and self.misses.get(nxt[0].video_id, 0) < 2:
+                break
             if not ok:
-                if nxt is None:
-                    await self.link.command("next")  # nothing (playable) of ours left: let the player move on
-                else:
-                    raise RuleError("player_error", "The player didn't respond. Try again.")
-        log.info("skipped (%s)", reason)
+                nxt = self.engine.take_next()  # the swapped-in copy, or whatever is next
+        if not ok:
+            if nxt is None:
+                await self.link.command("next")  # nothing (playable) of ours left: let the player move on
+            else:
+                raise RuleError("player_error", "The player didn't respond. Trying again…")
 
     async def player_cmd(self, action: str, **args: Any) -> dict[str, Any]:
         if not self.link.connected:

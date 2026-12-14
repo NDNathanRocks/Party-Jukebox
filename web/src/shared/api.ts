@@ -80,7 +80,9 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   try {
     res = await attempt();
   } catch {
-    // weak signal: one quiet retry
+    // Weak signal: one quiet retry, but only where repeating is harmless. A POST like "add" may have
+    // reached the server even though the answer got lost, and sending it again would add it twice.
+    if (method !== "GET" && !opts.retry) throw new ApiError(0, "network", "No connection. Check your signal and try again.");
     try {
       await new Promise((r) => setTimeout(r, 700));
       res = await attempt();

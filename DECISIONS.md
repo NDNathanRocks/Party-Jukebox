@@ -120,3 +120,25 @@ and even a stale song. The video ran ahead and the lyrics fell behind after a st
 - **Agent:** state and log moved out of the repo folder (OneDrive re-synced the snapshot on every save) to
   `%LOCALAPPDATA%\PartyJukebox\agent-state` (old token and snapshot are copied over); the server only resends the
   ~140 KB filler playlist when it changes; Pear's queue (over 1 MB by the evening) is read once per hand-off.
+
+## Never wait on a hand-off the player skipped (added Dec 13)
+
+Seen on the night of the 13th: a party-playlist song was region-blocked in a way YouTube Music only reveals
+when that song's turn comes. It was accepted into Pear's queue, then silently skipped. The server kept
+waiting for it, so it handed nothing else over. Autoplay ran for 7 songs, the guests' songs never played,
+and every skip pressed Pear's own "next", which just moved autoplay along.
+
+- **A miss is noticed at once.** If the player starts anything other than the song we handed it, the
+  hand-off is cleared. A party-playlist song is dropped. A guest's song goes back on top for one more try
+  through `play_now`, which checks that the song started. A second miss counts as unplayable: another upload
+  of the song is swapped in, or the song is taken out and the TV says why.
+- **Autoplay gives way to anything of ours,** guest songs first, then the party playlist. Before, it only
+  gave way to guest songs, and only straight after one of our songs.
+- **Skips always start our pick directly** (`play_now`) instead of trusting Pear's "next". Only one skip runs
+  at a time, and a vote names the song it's for, so two guests crossing the line together (or a late tap)
+  can't skip two songs. A skip that hits a player hiccup is retried by the server; nobody has to tap again.
+- **Faster switches.** When Pear starts the wrong song, the agent jumps to ours straight away. It used to
+  wait 6 s first, and that wait was a big part of the ~15 s switches.
+- **One socket per page.** A TV or phone waking up could open a second socket while the first was still
+  connecting, so events like "Ana added …" showed twice. POSTs that aren't safe to repeat, like "add", are
+  no longer retried blindly on a weak signal.

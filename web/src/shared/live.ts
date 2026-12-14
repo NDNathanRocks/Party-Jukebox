@@ -58,6 +58,18 @@ export function useLive(opts: LiveOptions): Live {
     refreshRef.current = poll;
 
     const connect = () => {
+      // Never leave an older socket alive (a phone or TV waking up can call this while one is still
+      // connecting): two live sockets meant every event, like "Ana added …", showed up twice.
+      if (ws) {
+        const old = ws;
+        old.onopen = old.onmessage = old.onclose = old.onerror = null;
+        try {
+          old.close();
+        } catch {
+          /* already closed */
+        }
+      }
+      clearTimeout(reconnectTimer);
       const q = new URLSearchParams({ role });
       if (guestId) q.set("guest_id", guestId);
       if (token) q.set("token", token);
@@ -89,14 +101,16 @@ export function useLive(opts: LiveOptions): Live {
           setOffset(sorted[Math.floor(sorted.length / 2)]);
         }
       };
+      const me = ws;
       ws.onclose = (ev) => {
+        if (ws !== me) return;
         setConnected(false);
         if (closed) return;
         if (ev.code === 4401) return; // auth problem: caller handles
         retry = Math.min(retry + 1, 6);
         reconnectTimer = window.setTimeout(connect, Math.min(1000 * 2 ** (retry - 1), 15000) + Math.random() * 500);
       };
-      ws.onerror = () => ws?.close();
+      ws.onerror = () => me.close();
     };
 
     const sendPing = () => {
@@ -115,8 +129,7 @@ export function useLive(opts: LiveOptions): Live {
     }, 5000);
     const onVis = () => {
       if (document.visibilityState === "visible") {
-        if (!ws || ws.readyState !== WebSocket.OPEN) {
-          clearTimeout(reconnectTimer);
+        if (!ws || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
           retry = 0;
           connect();
         }

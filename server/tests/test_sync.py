@@ -140,3 +140,29 @@ def test_search_ranks_like_the_server_but_hands_out_the_local_copy():
     r = Resolver(Server(), FakeSpotify(), local_catalog=lambda: PartyPc())
     out = asyncio.run(r.search("firework", 8))
     assert [t.video_id for t in out] == ["HERE_ID", "cover1", "other"]
+
+
+def test_play_now_gives_up_at_once_when_youtube_music_plays_something_else():
+    """It used to wait 6 s (then 6 more) before trying another way; that was most of a 15 s switch."""
+    async def go():
+        p = PearPlayer(state_dir=ROOT / "sim" / ".state-test")
+        p._send_pairs_soon = lambda emit, delay=1.5: None
+
+        async def emit(m):
+            pass
+
+        await p._on_message({"type": "VIDEO_CHANGED", "song": SONG, "position": 0}, emit)
+        other = {**SONG, "videoId": "autoplay1", "title": "Something Else"}
+
+        async def player_skips_ours():
+            await asyncio.sleep(0.2)
+            await p._on_message({"type": "VIDEO_CHANGED", "song": other, "position": 0}, emit)
+
+        t0 = time.time()
+        task = asyncio.create_task(player_skips_ours())
+        ok = await p._wait_for_video("wanted", 6, give_up_on_other=True)
+        await task
+        return ok, time.time() - t0
+
+    ok, took = asyncio.run(go())
+    assert ok is False and took < 1.0
