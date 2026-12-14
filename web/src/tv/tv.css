@@ -581,3 +581,101 @@
   display: grid;
   place-items: center;
 }
+
+/* ---- "Ana's pick" when a guest's song starts ---- */
+.tv-pick {
+  position: absolute;
+  top: 14vh;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 0.4vh;
+  max-width: 50vw;
+  padding: 1.4vh 3vh;
+  border-radius: var(--r-lg);
+  background: var(--gold);
+  color: var(--pine);
+  text-align: center;
+  box-shadow: 0 2vh 5vh rgba(0, 0, 0, 0.45);
+  animation: pick-in 6s var(--ease) forwards;
+}
+.tv-pick-by {
+  font-size: 3vh;
+  font-weight: 800;
+}
+.tv-pick-title {
+  font-family: var(--serif);
+  font-size: 2.2vh;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+@keyframes pick-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -2vh) scale(0.95);
+  }
+  10%,
+  85% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -1vh) scale(1);
+  }
+}
+
+/* ---- emoji reactions from phones: transform + opacity only, so the compositor does the work ---- */
+.tv-floaters {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.tv-floater {
+  position: absolute;
+  bottom: 12vh;
+  display: grid;
+  justify-items: center;
+  will-change: transform, opacity;
+  animation: float-up 4.2s ease-out forwards;
+}
+.tv-floater-emoji {
+  font-size: 7vh;
+  line-height: 1;
+}
+.tv-floater-by {
+  margin-top: 0.4vh;
+  font-size: 1.6vh;
+  font-weight: 700;
+  color: var(--frost);
+  background: rgba(11, 31, 23, 0.7);
+  padding: 0.2vh 1vh;
+  border-radius: 999px;
+}
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(0) scale(0.6);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(-6vh) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-60vh) scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-floater {
+    animation-duration: 2s;
+  }
+  .tv-pick {
+    animation: none;
+  }
+}

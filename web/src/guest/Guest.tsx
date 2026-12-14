@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, fmtTime, loadGuest, saveGuest, type GuestIdentity } from "../shared/api";
 import { Garland } from "../shared/Garland";
 import { estPosition, useLive } from "../shared/live";
-import type { PartyState, QueueItem, TrackLite } from "../shared/types";
+import type { PartyState, QueueItem, RecentSong, TrackLite } from "../shared/types";
 import "./guest.css";
 
 type Tab = "queue" | "add" | "mine";
@@ -59,6 +59,30 @@ export default function Guest() {
   // forget optimistic votes once the server state includes them
   useEffect(() => setVoteOverride({}), [live.state?.version]);
 
+  // "Your song is up next" / "Your song is on now": a message and a buzz when that changes. People wander off
+  // and miss their own pick. Nothing fires for what was already up next or playing when the page opened.
+  const lastMine = useRef<{ next: string | null; now: string | null } | null>(null);
+  useEffect(() => {
+    const s = live.state;
+    if (!s) return;
+    const nextMine = s.queue.find((q) => q.locked && q.mine) ?? null;
+    const np = s.now_playing?.mine ? s.now_playing : null;
+    const cur = { next: nextMine?.id ?? null, now: np?.video_id ?? null };
+    const prev = lastMine.current;
+    lastMine.current = cur;
+    if (!prev) return;
+    const buzz = (text: string) => {
+      say(text);
+      try {
+        navigator.vibrate?.([180, 90, 180]);
+      } catch {
+        /* not on this phone */
+      }
+    };
+    if (np && cur.now !== prev.now) buzz(`Your song is on now: "${np.title}"`);
+    else if (nextMine && cur.next !== prev.next) buzz(`Your song is up next: "${nextMine.title}"`);
+  }, [live.state, say]);
+
   if (!me) return <Join onJoined={setMe} />;
   const st = live.state;
 
@@ -84,6 +108,7 @@ export default function Guest() {
       <header className="g-top">
         <Garland count={14} />
         <NowPlayingCard st={st} offset={live.offset} onErr={handleErr} say={say} />
+        {st?.now_playing && !st.me?.banned && <Reactions onErr={handleErr} />}
       </header>
 
       <Banners st={st} connected={live.connected} />
@@ -91,7 +116,7 @@ export default function Guest() {
       <main className="g-main">
         {tab === "queue" && <QueueView st={st} overrides={voteOverride} onVote={vote} onAdd={() => setTab("add")} />}
         {tab === "add" && <AddView st={st} say={say} onErr={handleErr} onAdded={() => setTab("queue")} />}
-        {tab === "mine" && <MineView st={st} onErr={handleErr} say={say} onAdd={() => setTab("add")} me={me} onRename={setMe} />}
+        {tab === "mine" && <MineView st={st} offset={live.offset} onErr={handleErr} say={say} onAdd={() => setTab("add")} me={me} onRename={setMe} />}
       </main>
 
       {notice && (
@@ -233,6 +258,48 @@ function NowPlayingCard({ st, offset, onErr, say }: { st: PartyState | null; off
   );
 }
 
+const REACTIONS = ["🔥", "❤️", "🎉", "😂", "👏", "🎄"];
+
+/** Emoji that float up on the TV. */
+function Reactions({ onErr }: { onErr: (e: unknown) => void }) {
+  const [last, setLast] = useState<{ e: string; id: number } | null>(null);
+  const send = async (emoji: string) => {
+    setLast({ e: emoji, id: Date.now() });
+    try {
+      await api("/api/react", { body: { emoji } });
+    } catch (e) {
+      onErr(e);
+    }
+  };
+  return (
+    <div className="g-react" role="group" aria-label="Send a reaction to the TV">
+      {REACTIONS.map((e) => (
+        <button key={e} className="g-react-btn" onClick={() => send(e)} aria-label={`Send ${e} to the TV`}>
+          {e}
+          {last?.e === e && (
+            <span key={last.id} className="g-react-pop" aria-hidden>
+              {e}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Minutes until queue entry `idx` starts: what's left of this song plus everything ahead of it. */
+function etaMinutes(st: PartyState, idx: number, offset: number): number {
+  const np = st.now_playing;
+  let secs = np ? Math.max(0, (np.duration || 0) - estPosition(np, offset)) : 0;
+  for (let i = 0; i < idx; i++) secs += st.queue[i]?.duration || 0;
+  return secs / 60;
+}
+
+function etaLabel(min: number): string {
+  if (min < 1) return "plays in under a minute";
+  return `plays in about ${Math.round(min)} min`;
+}
+
 /* --------------------------------------------------------------- banners */
 
 function Banners({ st, connected }: { st: PartyState | null; connected: boolean }) {
@@ -273,15 +340,19 @@ function QueueView({
   if (!st) return <div className="g-loading"><div className="spinner" /></div>;
   if (!st.queue.length)
     return (
-      <div className="g-empty">
-        <h2>The queue is empty</h2>
-        <p>{st.filler_name ? `"${st.filler_name}" keeps playing until someone adds a song.` : "Be the first to add a song."}</p>
-        <button className="btn" onClick={onAdd}>
-          Add a song
-        </button>
-      </div>
+      <>
+        <div className="g-empty">
+          <h2>The queue is empty</h2>
+          <p>{st.filler_name ? `"${st.filler_name}" keeps playing until someone adds a song.` : "Be the first to add a song."}</p>
+          <button className="btn" onClick={onAdd}>
+            Add a song
+          </button>
+        </div>
+        <RecentList recent={st.recent} />
+      </>
     );
   return (
+    <>
     <ol className="g-list" aria-label="Up next">
       {st.queue.map((q, i) => {
         const my = overrides[q.id] ?? q.my_vote ?? 0;
@@ -321,6 +392,36 @@ function QueueView({
         );
       })}
     </ol>
+    <RecentList recent={st.recent} />
+    </>
+  );
+}
+
+/** The last few songs, newest first: answers "what was that song?" and explains "played recently". */
+function RecentList({ recent }: { recent?: RecentSong[] }) {
+  if (!recent?.length) return null;
+  const ago = (t: number) => {
+    const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+    return m < 1 ? "just now" : `${m} min ago`;
+  };
+  return (
+    <details className="g-recent">
+      <summary>Just played</summary>
+      <ul className="g-list">
+        {recent.map((r, i) => (
+          <li key={`${r.video_id}-${r.played_at}-${i}`} className="g-row quiet">
+            <div className="art g-thumb" style={{ backgroundImage: r.thumbnail ? `url(${r.thumbnail})` : undefined }} />
+            <div className="g-row-text">
+              <div className="g-row-title">{r.title}</div>
+              <div className="g-row-sub">
+                {r.artist}
+                {r.added_by ? ` · ${r.added_by}` : r.source === "filler" ? " · party playlist" : ""} · {ago(r.played_at)}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -654,6 +755,7 @@ function PlaylistPicker({
 
 function MineView({
   st,
+  offset,
   onErr,
   say,
   onAdd,
@@ -661,6 +763,7 @@ function MineView({
   onRename,
 }: {
   st: PartyState | null;
+  offset: number;
   onErr: (e: unknown) => void;
   say: (t: string) => void;
   onAdd: () => void;
@@ -669,6 +772,11 @@ function MineView({
 }) {
   const mine = st?.queue.filter((q) => q.mine) ?? [];
   const [busy, setBusy] = useState<string | null>(null);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((x) => x + 1), 15000); // keep the "plays in" times fresh
+    return () => clearInterval(t);
+  }, []);
   const remove = async (q: QueueItem) => {
     setBusy(q.id);
     try {
@@ -710,6 +818,8 @@ function MineView({
           </button>
         </div>
       ) : (
+        <>
+        <p className="g-hint">Times are a guess: votes can move songs up or down.</p>
         <ul className="g-list">
           {mine.map((q) => {
             const pos = st!.queue.indexOf(q) + 1;
@@ -718,8 +828,10 @@ function MineView({
                 <div className="art g-thumb" style={{ backgroundImage: q.thumbnail ? `url(${q.thumbnail})` : undefined }} />
                 <div className="g-row-text">
                   <div className="g-row-title">{q.title}</div>
+                  <div className="g-row-eta">{etaLabel(etaMinutes(st!, pos - 1, offset)).replace(/^p/, "P")}</div>
                   <div className="g-row-sub">
-                    {q.locked ? "Playing next" : `Number ${pos} in the queue`} · {q.score >= 0 ? `+${q.score}` : q.score} votes
+                    {q.locked ? "Playing next" : `Number ${pos} in the queue`}
+                    {!q.locked && ` · ${q.score >= 0 ? `+${q.score}` : q.score} votes`}
                   </div>
                 </div>
                 {!q.locked && (
@@ -731,6 +843,7 @@ function MineView({
             );
           })}
         </ul>
+        </>
       )}
     </div>
   );

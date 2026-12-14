@@ -3,7 +3,7 @@ import { api, fmtTime } from "../shared/api";
 import { Garland } from "../shared/Garland";
 import { estPosition, useLive } from "../shared/live";
 import { Qr } from "../shared/Qr";
-import type { Media, PartyEvent, PosMsg } from "../shared/types";
+import type { Media, PartyEvent, PosMsg, TvStatus } from "../shared/types";
 import { Lyrics } from "./Lyrics";
 import { VideoLayer } from "./VideoLayer";
 import "./tv.css";
@@ -13,15 +13,35 @@ interface Toast {
   e: PartyEvent;
 }
 
+interface Floater {
+  id: number;
+  emoji: string;
+  by: string;
+  x: number; // % across the screen
+}
+
+const MAX_FLOATERS = 18; // a phone-mashing room must not bog the TV down
+
 export default function Tv() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [media, setMedia] = useState<Media | null>(null);
   const [joinUrl, setJoinUrl] = useState(location.origin);
   const [videoOn, setVideoOn] = useState(false);
+  const [pick, setPick] = useState<{ id: number; by: string; title: string } | null>(null);
+  const [floaters, setFloaters] = useState<Floater[]>([]);
+  const [resync, setResync] = useState(0);
+  const [videoStatus, setVideoStatus] = useState<TvStatus["video"]>("idle");
   const pos = useRef<PosMsg | null>(null);
   const [, setTick] = useState(0);
 
   const onEvent = useCallback((e: PartyEvent) => {
+    if (e.kind === "now_playing" && e.by) {
+      // "Ana's pick" for a few seconds when a guest's song starts
+      const id = Date.now();
+      setPick({ id, by: e.by, title: e.title });
+      setTimeout(() => setPick((p) => (p?.id === id ? null : p)), 6000);
+      return;
+    }
     if (e.kind !== "added" && e.kind !== "unavailable") return;
     const id = Date.now() + Math.random();
     setToasts((t) => [...t.slice(-2), { id, e }]);
@@ -33,7 +53,17 @@ export default function Tv() {
     // re-render only when play/pause or the song changes; positions are read on demand via getPos
     if (!prev || prev.is_playing !== p.is_playing || prev.video_id !== p.video_id) setTick((x) => x + 1);
   }, []);
-  const live = useLive({ role: "tv", onEvent, onPos, onMedia: setMedia });
+  const onMessage = useCallback((m: any) => {
+    if (m.type === "reaction" && typeof m.emoji === "string") {
+      const f: Floater = { id: Date.now() + Math.random(), emoji: m.emoji, by: String(m.by ?? ""), x: 8 + Math.random() * 60 };
+      setFloaters((list) => [...list.slice(-(MAX_FLOATERS - 1)), f]);
+      setTimeout(() => setFloaters((list) => list.filter((x) => x.id !== f.id)), 4200);
+    } else if (m.type === "resync") {
+      smooth.current.vid = null; // next clock read snaps to the latest reported position
+      setResync((x) => x + 1);
+    }
+  }, []);
+  const live = useLive({ role: "tv", onEvent, onPos, onMedia: setMedia, onMessage });
   const st = live.state;
   const np = st?.now_playing ?? null;
 
@@ -119,6 +149,32 @@ export default function Tv() {
   const showVideo = mode === "video_lyrics" || mode === "video";
   const showLyrics = mode === "video_lyrics" || mode === "lyrics";
   const upNext = (st?.queue ?? []).slice(0, 5);
+
+  // Tell the host what this screen is showing (video, lyrics, or why not), on change and every 15 s.
+  const curMedia = media && media.video_id === np?.video_id ? media : null;
+  const lyricsStatus: TvStatus["lyrics"] = !showLyrics
+    ? "off"
+    : !np
+      ? "idle"
+      : !curMedia
+        ? "loading"
+        : curMedia.lyrics?.instrumental
+          ? "instrumental"
+          : curMedia.lyrics?.synced?.length
+            ? "synced"
+            : curMedia.lyrics?.plain
+              ? "plain"
+              : "none";
+  const report = useRef<TvStatus | null>(null);
+  report.current = { video_id: np?.video_id ?? null, video: videoStatus, lyrics: lyricsStatus };
+  const sendStatus = live.send;
+  useEffect(() => {
+    if (live.connected && report.current) sendStatus({ type: "tv_status", ...report.current });
+  }, [np?.video_id, videoStatus, lyricsStatus, live.connected]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const t = setInterval(() => report.current && sendStatus({ type: "tv_status", ...report.current }), 15000);
+    return () => clearInterval(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const playerDown = st && !st.player.player;
 
   const enterFullscreen = () => {
@@ -129,7 +185,8 @@ export default function Tv() {
     <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}`} onDoubleClick={enterFullscreen}>
       {/* background: ambient art, then the synced music video on top */}
       <div className="tv-ambient" style={{ backgroundImage: np?.thumbnail ? `url(${np.thumbnail})` : undefined }} aria-hidden />
-      <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getVideoPos} playing={playing} enabled={showVideo} onShowing={setVideoOn} />
+      <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getVideoPos} playing={playing} enabled={showVideo} onShowing={setVideoOn}
+                  onStatus={setVideoStatus} resync={resync} />
       <div className="tv-scrim" aria-hidden />
       <Garland count={26} twinkle height={70} />
 
@@ -179,6 +236,22 @@ export default function Tv() {
 
       {st?.rules.christmas_only && <div className="tv-ribbon">Christmas songs only tonight</div>}
       {st?.announcement && <div className="tv-announce">{st.announcement}</div>}
+
+      {pick && (
+        <div key={pick.id} className="tv-pick" aria-live="polite">
+          <span className="tv-pick-by">🎵 {pick.by}'s pick</span>
+          <span className="tv-pick-title">{pick.title}</span>
+        </div>
+      )}
+
+      <div className="tv-floaters" aria-hidden>
+        {floaters.map((f) => (
+          <div key={f.id} className="tv-floater" style={{ left: `${f.x}%` }}>
+            <span className="tv-floater-emoji">{f.emoji}</span>
+            {f.by && <span className="tv-floater-by">{f.by}</span>}
+          </div>
+        ))}
+      </div>
 
       <div className="tv-toasts" aria-live="polite">
         {toasts.map(({ id, e }) => (

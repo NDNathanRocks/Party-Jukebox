@@ -559,3 +559,76 @@
 .g-err {
   color: #f3b6af;
 }
+
+/* ---- reactions (float up on the TV) ---- */
+.g-react {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 16px 2px;
+}
+.g-react-btn {
+  position: relative;
+  flex: 1;
+  min-height: 44px;
+  font-size: 22px;
+  line-height: 1;
+  background: var(--pine-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  color: inherit;
+  cursor: pointer;
+  transition: transform 0.15s var(--ease);
+}
+.g-react-btn:active {
+  transform: scale(0.9);
+}
+.g-react-pop {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  pointer-events: none;
+  animation: g-react-pop 0.9s var(--ease) forwards;
+}
+@keyframes g-react-pop {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -48px) scale(1.5);
+  }
+}
+
+/* ---- just played ---- */
+.g-recent {
+  margin: 20px 0 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.g-recent summary {
+  cursor: pointer;
+  color: var(--sage);
+  font-weight: 600;
+  padding: 6px 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.g-row.quiet {
+  opacity: 0.75;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .g-react-pop {
+    animation: none;
+    display: none;
+  }
+}
+.g-row-eta {
+  color: var(--gold);
+  font-weight: 700;
+  font-size: 14px;
+  margin-top: 2px;
+}

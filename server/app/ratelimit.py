@@ -46,4 +46,5 @@ LIMITS = {
     "skip": (12, 6),
     "pin": (8, 5),  # host PIN attempts per IP
     "ws": (30, 10),
+    "react": (30, 8),  # emoji reactions per guest
 }

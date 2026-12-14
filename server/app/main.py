@@ -66,6 +66,32 @@ class SkipBody(BaseModel):
     video_id: str | None = Field(default=None, max_length=64)  # the song the guest was looking at
 
 
+REACTIONS = ("🔥", "❤️", "🎉", "😂", "👏", "🎄")
+
+
+class ReactBody(BaseModel):
+    emoji: str = Field(max_length=8)
+
+
+class HostTvBody(BaseModel):
+    action: str = Field(max_length=20)
+
+
+TV_VIDEO_STATES = {"video", "starting", "no_video", "unsynced", "blocked", "gave_up", "off", "loading", "idle"}
+TV_LYRIC_STATES = {"synced", "plain", "instrumental", "none", "loading", "off", "idle"}
+
+
+def clean_tv_status(msg: dict[str, Any]) -> dict[str, Any]:
+    """What a TV says it's showing, trimmed to known values (it comes from a browser)."""
+    vid = msg.get("video_id")
+    return {
+        "video_id": vid[:64] if isinstance(vid, str) else None,
+        "video": msg.get("video") if msg.get("video") in TV_VIDEO_STATES else "loading",
+        "lyrics": msg.get("lyrics") if msg.get("lyrics") in TV_LYRIC_STATES else "loading",
+        "at": time.time(),
+    }
+
+
 class PinBody(BaseModel):
     pin: str = Field(max_length=64)
 
@@ -244,6 +270,7 @@ class Party:
             st["filler"] = {"name": e.filler.name, "url": e.filler.source_url, "count": len(e.filler.tracks)}
             st["fallback_url"] = e.fallback_url
             st["clients"] = {"guest": self.hub.count("guest"), "tv": self.hub.count("tv")}
+            st["tv_status"] = [c.status for c in self.hub.clients if c.role == "tv" and c.status]
         return st
 
     # ------------------------------------------------------------- host auth
@@ -446,7 +473,27 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             return {"ok": True, "skipped": True}
         return {"ok": True, "skipped": False}
 
+    @app.post("/api/react")
+    async def react(body: ReactBody, request: Request, x_guest_id: str | None = Header(default=None)):
+        gid = guest(request, x_guest_id)
+        if body.emoji not in REACTIONS:
+            raise HTTPException(422, {"code": "bad_emoji", "message": "Pick one of the reactions."})
+        g = E.guests[gid]
+        if g.banned or g.muted:
+            return {"ok": True}  # quietly dropped, like their adds
+        limit("react", gid)
+        await party.hub.send({"type": "reaction", "emoji": body.emoji, "by": g.name}, ("tv",))
+        return {"ok": True}
+
     # ---------------------------------------------------------------- host
+    @app.post("/api/host/tv")
+    async def host_tv(body: HostTvBody, authorization: str | None = Header(default=None)):
+        host(authorization)
+        if body.action != "resync":
+            raise HTTPException(400, {"code": "bad_action", "message": "Unknown action"})
+        await party.hub.send({"type": "resync"}, ("tv",))
+        return {"ok": True}
+
     @app.post("/api/host/login")
     async def host_login(body: PinBody, request: Request):
         limit("pin", client_ip(request))
@@ -580,7 +627,13 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
                     continue
                 with contextlib.suppress(Exception):
                     msg = json.loads(raw)
-                    if msg.get("type") == "ping":
+                    if msg.get("type") == "tv_status" and role == "tv":
+                        new = clean_tv_status(msg)
+                        old = c.status or {}
+                        c.status = new
+                        if any(old.get(k) != new[k] for k in ("video_id", "video", "lyrics")):
+                            party.hub.notify()  # the host page shows it
+                    elif msg.get("type") == "ping":
                         if c.guest_id and c.guest_id in E.guests:
                             with contextlib.suppress(RuleError):
                                 E.touch(c.guest_id)
@@ -591,6 +644,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             log.debug("client ws error", exc_info=True)
         finally:
             party.hub.remove(c)
+            if role == "tv":
+                party.hub.notify()  # the host's TV list changes
 
     @app.websocket("/ws/agent")
     async def ws_agent(ws: WebSocket, token: str | None = None):

@@ -17,6 +17,7 @@ from .textnorm import fold, looks_christmassy, song_key
 MAX_NAME_LEN = 24
 MAX_QUEUE_TOTAL = 300  # hard safety cap on the whole queue
 HISTORY_KEEP = 200
+RECENT_SHOWN = 10  # "just played" on phones
 
 
 class RuleError(Exception):
@@ -484,7 +485,13 @@ class PartyEngine:
                 "skip_needed": self.skip_needed(),
                 "i_voted_skip": bool(viewer and viewer in self.skip_votes),
                 "festive": looks_christmassy(np.track.title, np.track.album),
+                "mine": bool(viewer and np.source == "guest" and np.guest_id == viewer),
             }
+        recent = [{"video_id": h.track.video_id, "title": h.track.title, "artist": h.track.artist,
+                   "thumbnail": h.track.thumbnail, "played_at": h.played_at,
+                   "added_by": self.guest_name(h.guest_id) if h.source == "guest" else None,
+                   "source": h.source}
+                  for h in reversed(self.history[-RECENT_SHOWN:])]
         return {
             "version": self.version,
             "server_time": self.clock(),
@@ -506,6 +513,7 @@ class PartyEngine:
             "fallback": {"show": self.show_fallback, "url": self.fallback_url if self.show_fallback else ""},
             "announcement": self.announcement,
             "filler_name": self.filler.name,
+            "recent": recent,
         }
 
     def next_hint(self) -> Track | None:

@@ -442,3 +442,76 @@ async def test_guest_song_the_player_silently_skips_is_retried_then_taken_out(ri
         st = (await c.get("/api/state", headers=a)).json()
         assert all(q["video_id"] != dead.video_id for q in st["queue"])
         assert rig.party.conductor.handed is None
+
+
+async def test_guest_sees_own_song_and_just_played_list(rig):
+    """Phones: 'mine' on the playing song (for the 'your song is on' alert) and a short 'just played' list."""
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        b = await join(c, "Ben")
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "last christmas wham")}, headers=a)
+        await c.post("/api/add", json={"ref": await search_ref(c, b, "feliz navidad")}, headers=b)
+        await wait_for(lambda: rig.party.engine.now_playing and rig.party.engine.now_playing.track.title == "Last Christmas",
+                       msg="first song plays")
+        sa = (await c.get("/api/state", headers=a)).json()
+        sb = (await c.get("/api/state", headers=b)).json()
+        assert sa["now_playing"]["mine"] is True and sb["now_playing"]["mine"] is False
+        assert "guest_id" not in sa["now_playing"]  # guest ids are credentials: never shown to others
+        await rig.player.seek(rig.player.cur["duration"] - 3)
+        await wait_for(lambda: rig.party.engine.now_playing.track.title == "Feliz Navidad", timeout=12, msg="second plays")
+        st = (await c.get("/api/state", headers=b)).json()
+        assert st["recent"][0]["title"] == "Last Christmas" and st["recent"][0]["added_by"] == "Ana"
+        assert all("guest_id" not in r for r in st["recent"])
+        assert len(st["recent"]) <= 10
+
+
+async def test_reactions_reach_the_tv_and_are_rate_limited(rig):
+    import json as _json
+
+    import websockets
+
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        tv_url = rig.url.replace("http", "ws") + "/ws?role=tv"
+        async with websockets.connect(tv_url) as tv:
+            r = await c.post("/api/react", json={"emoji": "🔥"}, headers=a)
+            assert r.status_code == 200
+            got = None
+            for _ in range(20):
+                m = _json.loads(await asyncio.wait_for(tv.recv(), 3))
+                if m.get("type") == "reaction":
+                    got = m
+                    break
+            assert got and got["emoji"] == "🔥" and got["by"] == "Ana"
+        assert (await c.post("/api/react", json={"emoji": "<script>"}, headers=a)).status_code == 422
+        codes = [(await c.post("/api/react", json={"emoji": "🎉"}, headers=a)).status_code for _ in range(40)]
+        assert 429 in codes
+
+
+async def test_tv_reports_status_to_host_and_host_can_resync(rig):
+    import json as _json
+
+    import websockets
+
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        tok = (await c.post("/api/host/login", json={"pin": "mistletoe"})).json()["token"]
+        H = {"Authorization": f"Bearer {tok}"}
+        tv_url = rig.url.replace("http", "ws") + "/ws?role=tv"
+        async with websockets.connect(tv_url) as tv:
+            await tv.send(_json.dumps({"type": "tv_status", "video_id": "abc", "video": "no_video", "lyrics": "synced"}))
+            await wait_for(lambda: any(cl.status for cl in rig.party.hub.clients if cl.role == "tv"), msg="status stored")
+            host_view = rig.party.render(next(cl for cl in rig.party.hub.clients if cl.role == "tv"))
+            assert "tv_status" not in host_view  # host only
+            from app.hub import Client
+            hv = rig.party.render(Client(ws=None, role="host"))  # type: ignore[arg-type]
+            assert hv["tv_status"][0]["video"] == "no_video" and hv["tv_status"][0]["video_id"] == "abc"
+            r = await c.post("/api/host/tv", json={"action": "resync"}, headers=H)
+            assert r.status_code == 200
+            got = None
+            for _ in range(20):
+                m = _json.loads(await asyncio.wait_for(tv.recv(), 3))
+                if m.get("type") == "resync":
+                    got = m
+                    break
+            assert got
+        assert (await c.post("/api/host/tv", json={"action": "resync"})).status_code == 401

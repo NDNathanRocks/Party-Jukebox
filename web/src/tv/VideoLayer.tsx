@@ -2,7 +2,7 @@
 // Falls back to ambient album art when the video can't be embedded, shows an ad,
 // or its length doesn't line up with the audio (we never show out-of-sync lips).
 import { useEffect, useRef, useState } from "react";
-import type { Media } from "../shared/types";
+import type { Media, TvStatus } from "../shared/types";
 
 declare global {
   interface Window {
@@ -59,6 +59,8 @@ export function VideoLayer({
   playing,
   enabled,
   onShowing,
+  onStatus,
+  resync,
 }: {
   media: Media | null | undefined;
   audioVideoId: string | null;
@@ -66,6 +68,10 @@ export function VideoLayer({
   playing: boolean;
   enabled: boolean;
   onShowing: (showing: boolean) => void;
+  /** what the video layer is doing, for the host page */
+  onStatus?: (s: TvStatus["video"]) => void;
+  /** bumped by the host's "Re-sync TV": jump back in step now, and retry a video we gave up on */
+  resync?: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const player = useRef<any>(null);
@@ -95,6 +101,48 @@ export function VideoLayer({
   }, [audioVideoId]);
 
   useEffect(() => onShowing(showing), [showing, onShowing]);
+
+  const status: TvStatus["video"] = !enabled
+    ? "off"
+    : !audioVideoId
+      ? "idle"
+      : !media || media.video_id !== audioVideoId
+        ? "loading"
+        : !media.video
+          ? "no_video"
+          : !media.video.synced
+            ? "unsynced"
+            : failed.current.has(media.video.video_id)
+              ? "blocked"
+              : gaveUp.current.has(media.video.video_id)
+                ? "gave_up"
+                : showing
+                  ? "video"
+                  : "starting";
+  useEffect(() => onStatus?.(status), [status, onStatus]);
+
+  useEffect(() => {
+    if (!resync) return;
+    gaveUp.current.clear();
+    badTotal.current = 0;
+    badSince.current = null;
+    lastSeek.current = 0;
+    everHealthy.current = false;
+    loadedAt.current = Date.now();
+    const p = player.current;
+    if (p && ready.current && current.current && video) {
+      const t = videoTime(video, getPos.current());
+      if (t !== null) {
+        try {
+          p.seekTo(Math.max(0, t + 0.25), true);
+          p.setPlaybackRate(1);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    setGaveUpTick((x) => x + 1); // a video we'd given up on gets loaded again
+  }, [resync]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // create the player once
   useEffect(() => {

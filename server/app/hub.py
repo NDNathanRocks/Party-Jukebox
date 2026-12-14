@@ -24,6 +24,7 @@ class Client:
     guest_id: str | None = None
     connected_at: float = field(default_factory=time.time)
     last_version: int = -1
+    status: dict[str, Any] | None = None  # TVs report what they're showing (for the host)
 
 
 class Hub:

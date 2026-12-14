@@ -35,6 +35,26 @@ export interface NowPlaying extends TrackLite {
   skip_needed: number;
   i_voted_skip: boolean;
   festive?: boolean;
+  /** this guest added it (guests only) */
+  mine?: boolean;
+}
+
+export interface RecentSong {
+  video_id: string;
+  title: string;
+  artist: string;
+  thumbnail: string | null;
+  played_at: number;
+  added_by: string | null;
+  source: "guest" | "filler" | "external";
+}
+
+/** What a TV screen says it's showing: sent by the TV, shown to the host. */
+export interface TvStatus {
+  video_id: string | null;
+  video: "video" | "starting" | "no_video" | "unsynced" | "blocked" | "gave_up" | "off" | "loading" | "idle";
+  lyrics: "synced" | "plain" | "instrumental" | "none" | "loading" | "off" | "idle";
+  at?: number;
 }
 
 export interface LyricLine {
@@ -87,6 +107,7 @@ export interface PartyState {
   fallback: { show: boolean; url: string };
   announcement: string;
   filler_name: string;
+  recent?: RecentSong[];
   player: PlayerStatus;
   me?: { name: string; muted: boolean; banned: boolean; waiting: number } | null;
   media?: Media | null;
@@ -96,6 +117,7 @@ export interface PartyState {
   filler?: { name: string; url: string; count: number };
   fallback_url?: string;
   clients?: { guest: number; tv: number };
+  tv_status?: TvStatus[];
 }
 
 export interface PartyEvent {

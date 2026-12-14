@@ -259,3 +259,32 @@
   opacity: 0.35;
   cursor: default;
 }
+
+.h-tv-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.h-tv {
+  padding-left: 18px;
+  position: relative;
+}
+.h-tv::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.45em;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f7dc98;
+}
+.h-tv.ok::before {
+  background: #7fb58f;
+}
+.h-nowrap {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

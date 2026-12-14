@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiError, api, fmtTime, loadHostToken, saveHostToken } from "../shared/api";
 import { Garland } from "../shared/Garland";
 import { estPosition, useLive } from "../shared/live";
-import type { PartyState, TrackLite } from "../shared/types";
+import type { PartyState, TrackLite, TvStatus } from "../shared/types";
 import "./host.css";
 
 export default function Host() {
@@ -48,6 +48,7 @@ export default function Host() {
       ) : (
         <>
           <Status st={st} connected={live.connected} />
+          <TvPanel st={st} call={call} />
           <Transport st={st} offset={live.offset} call={call} />
           <TvSettings st={st} call={call} />
           <Fallback st={st} call={call} />
@@ -119,6 +120,63 @@ function Status({ st, connected }: { st: PartyState; connected: boolean }) {
       {p.last_error && <p className="h-err small">{p.last_error}</p>}
       {!p.agent && <p className="h-warn">The agent on your PC isn't connected. Start it with start-agent.cmd.</p>}
       {p.agent && !p.player && <p className="h-warn">Pear isn't reachable. Open Pear and check the API Server plugin is on.</p>}
+    </section>
+  );
+}
+
+const VIDEO_TEXT: Record<TvStatus["video"], string> = {
+  video: "Music video playing, in sync",
+  starting: "Music video loading (or an ad is playing first)",
+  no_video: "No music video found for this song: album art",
+  unsynced: "Only a video with a different cut was found: album art, so lips never look out of sync",
+  blocked: "YouTube won't let this video play on other sites: album art",
+  gave_up: "Couldn't keep the video in sync: album art (try Re-sync)",
+  off: "Video off (TV mode)",
+  loading: "Getting video and lyrics…",
+  idle: "Nothing playing",
+};
+const LYRICS_TEXT: Record<TvStatus["lyrics"], string> = {
+  synced: "timed lyrics",
+  plain: "lyrics without timing (they scroll slowly)",
+  instrumental: "instrumental",
+  none: "no lyrics found",
+  loading: "lyrics loading",
+  off: "lyrics off",
+  idle: "",
+};
+
+/** What each TV is showing for the current song, and a button to pull it back in step. */
+function TvPanel({ st, call }: { st: PartyState; call: Call }) {
+  const tvs = st.tv_status ?? [];
+  const count = st.clients?.tv ?? 0;
+  const np = st.now_playing;
+  return (
+    <section className="h-card">
+      <h2>What the TV is showing</h2>
+      {count === 0 ? (
+        <p className="h-warn">No TV is open. Open {location.origin}/tv on the TV.</p>
+      ) : !tvs.length ? (
+        <p className="h-dim">The TV hasn't reported yet (it may need a refresh to get the latest version).</p>
+      ) : (
+        <ul className="h-tv-list">
+          {tvs.map((t, i) => {
+            const stale = np && t.video_id !== np.video_id && t.video !== "idle";
+            return (
+              <li key={i} className={`h-tv ${t.video === "video" ? "ok" : ""}`}>
+                {tvs.length > 1 && <b>Screen {i + 1}: </b>}
+                {stale ? "Catching up to the new song…" : VIDEO_TEXT[t.video]}
+                {!stale && LYRICS_TEXT[t.lyrics] && <span className="h-dim"> · {LYRICS_TEXT[t.lyrics]}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="h-row">
+        <button className="btn ghost h-nowrap" disabled={count === 0} onClick={() => call("/api/host/tv", { action: "resync" }, "TV re-synced")}>
+          Re-sync TV
+        </button>
+        <span className="h-dim">Lines the video and lyrics back up with the music, and retries a video it gave up on.</span>
+      </div>
     </section>
   );
 }

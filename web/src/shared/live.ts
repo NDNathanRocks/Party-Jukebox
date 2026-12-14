@@ -11,6 +11,8 @@ export interface LiveOptions {
   onEvent?: (e: PartyEvent) => void;
   onPos?: (p: PosMsg) => void;
   onMedia?: (m: Media) => void;
+  /** any other message from the server (reactions, re-sync) */
+  onMessage?: (m: any) => void;
   enabled?: boolean;
 }
 
@@ -20,6 +22,8 @@ export interface Live {
   /** server clock offset in seconds: serverNow ~= Date.now()/1000 + offset */
   offset: number;
   refresh: () => void;
+  /** send a message up the socket (dropped while it's down) */
+  send: (m: unknown) => void;
 }
 
 export function serverNow(offset: number) {
@@ -33,6 +37,7 @@ export function useLive(opts: LiveOptions): Live {
   const cbs = useRef(opts);
   cbs.current = opts;
   const refreshRef = useRef<() => void>(() => {});
+  const sendRef = useRef<(m: unknown) => void>(() => {});
   const { role, guestId, token, enabled = true } = opts;
 
   useEffect(() => {
@@ -56,6 +61,9 @@ export function useLive(opts: LiveOptions): Live {
       }
     };
     refreshRef.current = poll;
+    sendRef.current = (m) => {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+    };
 
     const connect = () => {
       // Never leave an older socket alive (a phone or TV waking up can call this while one is still
@@ -92,6 +100,7 @@ export function useLive(opts: LiveOptions): Live {
         else if (m.type === "event") cbs.current.onEvent?.(m);
         else if (m.type === "pos") cbs.current.onPos?.(m);
         else if (m.type === "media") cbs.current.onMedia?.(m.media);
+        else if (m.type !== "pong") cbs.current.onMessage?.(m);
         else if (m.type === "pong" && m.t) {
           const now = Date.now() / 1000;
           const rtt = now - m.t;
@@ -147,7 +156,7 @@ export function useLive(opts: LiveOptions): Live {
     };
   }, [role, guestId, token, enabled]);
 
-  return { state, connected, offset, refresh: () => refreshRef.current() };
+  return { state, connected, offset, refresh: () => refreshRef.current(), send: (m) => sendRef.current(m) };
 }
 
 /** Estimated playback position (seconds) right now, from the last report. */
