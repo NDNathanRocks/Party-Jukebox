@@ -149,3 +149,30 @@ def test_server_backs_off_after_a_failed_hand_off():
     assert 2 <= len(tries) <= 5, tries
     gaps = [b - a for a, b in zip(tries, tries[1:])]
     assert all(b >= a for a, b in zip(gaps, gaps[1:])), gaps  # waits grow
+
+
+def test_insert_that_timed_out_but_landed_is_not_repeated():
+    """The Dec 13 case: Pear did the insert but answered too late. The retry must find it, not add another."""
+    async def go():
+        fake = FakePear(["cur"], sel=0)
+        orig = fake.handler
+
+        async def slow_post(request: httpx.Request) -> httpx.Response:
+            res = await orig(request)
+            if request.method == "POST":
+                raise httpx.ReadTimeout("late", request=request)
+            return res
+
+        p = player(fake)
+        p.http = httpx.AsyncClient(base_url="http://pear", transport=httpx.MockTransport(slow_post))
+        p._last_video = "cur"
+        await p._queue()  # a fresh read from just before, without the song
+        try:
+            await p.queue_next("new")
+        except httpx.ReadTimeout:
+            pass
+        await p.queue_next("new")
+        return fake
+
+    fake = asyncio.run(go())
+    assert fake.posts == ["new"]

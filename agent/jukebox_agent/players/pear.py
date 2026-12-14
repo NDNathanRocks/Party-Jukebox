@@ -145,6 +145,9 @@ class PearPlayer:
         for attempt in range(2):
             if not self.token:
                 await self._auth()
+            if method != "GET" and path.startswith("/queue"):
+                # we're changing the queue (even a request that times out may land): forget the last read
+                self._q_cache = None
             r = await self.http.request(method, f"/api/v1{path}",
                                         headers={"Authorization": f"Bearer {self.token}"}, **kw)
             if r.status_code in (401, 403) and attempt == 0:

@@ -177,7 +177,8 @@ class Party:
         while True:
             await asyncio.sleep(3)
             try:
-                if self.link.connected and self.engine.version != self.last_snapshot_version:
+                version = self.engine.version  # read before sending: a change made mid-send is still unsaved
+                if self.link.connected and version != self.last_snapshot_version:
                     snap = self.engine.snapshot()
                     f = snap.get("filler") or {}
                     tracks = f.get("tracks") or []
@@ -186,7 +187,7 @@ class Party:
                     if sig == self.last_filler_sig:
                         snap["filler"] = {"same": True, "index": f.get("index", 0)}  # ~140 KB saved per change
                     if await self.link.send({"type": "snapshot", "data": snap}):
-                        self.last_snapshot_version = self.engine.version
+                        self.last_snapshot_version = version
                         self.last_filler_sig = sig
                     hint = self.engine.next_hint()
                     key = hint.video_id if hint else None
