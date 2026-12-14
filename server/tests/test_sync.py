@@ -166,3 +166,28 @@ def test_play_now_gives_up_at_once_when_youtube_music_plays_something_else():
 
     ok, took = asyncio.run(go())
     assert ok is False and took < 1.0
+
+
+def test_pears_queue_is_trimmed_from_the_played_end_only():
+    def item(v, sel=False):
+        return {"playlistPanelVideoRenderer": {"videoId": v, "selected": sel, "title": {"runs": [{"text": v}]}}}
+
+    async def go(sel_id_matches=True):
+        p = PearPlayer(state_dir=ROOT / "sim" / ".state-test")
+        q = {"items": [item(f"v{i}", sel=(i == 40)) for i in range(50)]}
+        p._last_video = "v40" if sel_id_matches else "v12"
+        calls = []
+
+        async def req(method, path, **kw):
+            calls.append((method, path))
+            q["items"].pop(int(path.rsplit("/", 1)[1]))
+
+        p._req = req
+        await p._trim_played(q)
+        return calls, [list(i.values())[0]["videoId"] for i in q["items"]]
+
+    calls, left = asyncio.run(go())
+    assert calls == [("DELETE", "/queue/0")] * 8  # a few per song change, oldest first
+    assert left[0] == "v8" and "v40" in left and left[-1] == "v49"
+    calls, _ = asyncio.run(go(sel_id_matches=False))
+    assert calls == []  # "selected" disagrees with what's playing: leave it alone

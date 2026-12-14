@@ -240,15 +240,37 @@ class PearPlayer:
         async def go() -> None:
             await asyncio.sleep(delay)
             try:
-                pairs = queue_counterparts(await self._queue(max_age=5))
+                q = await self._queue(max_age=5)
+                pairs = queue_counterparts(q)
             except Exception as e:  # noqa: BLE001 - optional extra; never break playback
                 log.debug("queue read for video pairs failed: %s", e)
                 return
             if pairs:  # sent whole each time: the server may have restarted and forgotten them
                 await emit({"type": "video_pairs", "items": pairs[:80]})
+            await self._trim_played(q)
 
         self._emit = emit
         self._pairs_task = asyncio.create_task(go())
+
+    KEEP_PLAYED = 25  # songs kept before the current one in Pear's queue
+    TRIM_PER_SONG = 8
+
+    async def _trim_played(self, q: dict[str, Any]) -> None:
+        """Every hand-off adds to Pear's queue and nothing leaves it: by late evening it held 239 songs (3.8 MB
+        per read, ~1 s of Pear's time each) and Pear's page bogged down. Take a few already-played songs off
+        the front after each song change, so it stays small."""
+        ids, sel = queue_video_ids(q)
+        if sel < 0 or ids[sel] != self._last_video:
+            return  # Pear's "selected" mark isn't on what's playing: don't trust the indexes
+        n = min(self.TRIM_PER_SONG, sel - self.KEEP_PLAYED)
+        for _ in range(max(0, n)):
+            try:
+                await self._req("DELETE", "/queue/0")
+            except Exception as e:  # noqa: BLE001 - tidy-up only
+                log.debug("queue trim failed: %s", e)
+                return
+        if n > 0:
+            self._q_cache = None
 
     # ----------------------------------------------------------- commands
     async def _wait_for_video(self, video_id: str, timeout: float, give_up_on_other: bool = False) -> bool:
