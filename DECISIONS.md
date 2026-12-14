@@ -137,8 +137,15 @@ and every skip pressed Pear's own "next", which just moved autoplay along.
 - **Skips always start our pick directly** (`play_now`) instead of trusting Pear's "next". Only one skip runs
   at a time, and a vote names the song it's for, so two guests crossing the line together (or a late tap)
   can't skip two songs. A skip that hits a player hiccup is retried by the server; nobody has to tap again.
-- **Faster switches.** When Pear starts the wrong song, the agent jumps to ours straight away. It used to
-  wait 6 s first, and that wait was a big part of the ~15 s switches.
+- **Faster switches.** Measured on Pear 3.12.1: `POST /next` answers 204 and does nothing. Every skip used to
+  wait out a 6 s timeout before falling back to selecting the queue entry, so most switches took 9 to 20 s.
+  The agent now selects the entry straight away (`PATCH /queue`), and "next" also means "select the entry
+  after the current one". A live host skip now takes 1.7 to 1.8 s from tap to the new song on screen.
+- **Pear's queue stays small.** It only ever grew (239 songs, 3.8 MB per read), and Pear's page eventually
+  locked up at 100% CPU and ignored commands until it was restarted. The agent trims already-played songs
+  off the front of the queue (keeps 25).
+- **A slow player isn't a dead song.** Only "it played something else instead" counts as a miss. "No
+  response" just backs off (4, 8, 16, then 30 s) so a struggling Pear isn't hammered.
 - **One socket per page.** A TV or phone waking up could open a second socket while the first was still
   connecting, so events like "Ana added …" showed twice. POSTs that aren't safe to repeat, like "add", are
   no longer retried blindly on a weak signal.

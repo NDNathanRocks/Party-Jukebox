@@ -290,15 +290,22 @@ class PearPlayer:
                 pass
         return self._last_video == video_id
 
-    async def _check_inserted(self, video_id: str) -> None:
+    async def _check_inserted(self, video_id: str, wait: float = 0.0, ahead_only: bool = True) -> int | None:
         """YouTube Music inserts region-blocked songs as dead entries (no title, `unplayableText`) and then
-        silently skips them, playing whatever is after. Catch that, take the dead entry out, and report it."""
-        q = await self._queue()
-        items = q.get("items") or []
-        ids, sel = queue_video_ids(q)
-        spots = [i for i, v in enumerate(ids) if v == video_id]
+        silently skips them, playing whatever is after. Catch that, take the dead entry out, and report it.
+        Returns the entry's index (the copy right after the current song), or None if it isn't there (yet:
+        an insert takes Pear about a second; `wait` re-reads until then)."""
+        end = time.time() + wait
+        while True:
+            q = await self._queue()
+            items = q.get("items") or []
+            ids, sel = queue_video_ids(q)
+            spots = [i for i, v in enumerate(ids) if v == video_id and (i > sel or not ahead_only)]
+            if spots or time.time() >= end:
+                break
+            await asyncio.sleep(0.3)
         if not spots:
-            return
+            return None
         idx = min(spots, key=lambda i: (i <= sel, abs(i - (sel + 1))))
         rend = _renderer(items[idx])
         if rend.get("unplayableText") or not rend.get("title"):
@@ -307,32 +314,32 @@ class PearPlayer:
             except PlayerError as e:
                 log.warning("could not remove dead queue entry %s: %s", video_id, e)
             raise PlayerError(f"unplayable: {video_id} is not available on YouTube Music here")
+        return idx
 
     async def queue_next(self, video_id: str, **meta: Any) -> None:
         await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
-        await asyncio.sleep(0.6)
-        await self._check_inserted(video_id)
+        await self._check_inserted(video_id, wait=2.0)
         if getattr(self, "_emit", None):
             self._send_pairs_soon(self._emit)
 
     async def play_now(self, video_id: str, **meta: Any) -> None:
-        r = await self._req("GET", "/song")
         # Verified against Pear 3.12: INSERT_AT_END lands past the loaded part of a long
         # queue, so always insert right after the current item.
         await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
-        await asyncio.sleep(0.8)
-        await self._check_inserted(video_id)  # before pressing next: never skip the current song for a dead entry
+        # Wait until the entry shows up, and never start a dead one.
+        idx = await self._check_inserted(video_id, wait=3.0)
         before = self._last_video
-        if r.status_code == 204:
-            # Fresh player with nothing loaded: jump to the inserted item by index.
-            await self._jump_to(video_id)
+        # Jump straight to it. Measured Dec 13 on Pear 3.12.1: POST /next answers 204 and does nothing, so going
+        # through "next" first cost a 6 s timeout on every skip. Selecting the queue entry starts it in ~1 s.
+        if idx is not None:
+            await self._req("PATCH", "/queue", json={"index": idx})
         else:
-            await self._req("POST", "/next")
-        if not await self._wait_for_video(video_id, 6, give_up_on_other=True):
-            log.warning("play_now: %s didn't start via next; jumping by index", video_id)
+            await self._jump_to(video_id)
+        if not await self._wait_for_video(video_id, 8, give_up_on_other=True):
+            log.warning("play_now: %s didn't start; jumping to it again", video_id)
             await self._jump_to(video_id)
             if not await self._wait_for_video(video_id, 5, give_up_on_other=True):
-                await self._check_inserted(video_id)  # dead by now? then say so ("unplayable: ...")
+                await self._check_inserted(video_id, ahead_only=False)  # dead by now? then say so ("unplayable: ...")
                 if self._last_video not in (before, video_id):
                     # responsive, but it played something else in its place: it skipped ours
                     raise PlayerError(f"player skipped the song (it played {self._last_video})")
@@ -368,7 +375,13 @@ class PearPlayer:
         await self._req("PATCH", "/queue", json={"index": idx})
 
     async def next(self) -> None:
-        await self._req("POST", "/next")
+        # POST /next is a no-op on Pear 3.12.1: select the entry after the current one instead.
+        q = await self._queue()
+        ids, sel = queue_video_ids(q)
+        if 0 <= sel < len(ids) - 1 and ids[sel] == self._last_video:
+            await self._req("PATCH", "/queue", json={"index": sel + 1})
+        else:
+            await self._req("POST", "/next")
 
     async def play(self) -> None:
         await self._req("POST", "/play")
