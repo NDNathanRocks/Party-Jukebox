@@ -34,6 +34,9 @@ function loadYT(): Promise<any> {
 }
 
 const HARD_SEEK = 0.7; // seconds of drift before we jump
+const SEEK_GAP = 1500; // ms between jumps: on a busy PC each seek re-buffers, and seeking again mid-buffer never settles
+const OUT_OF_SYNC_LIMIT = 25; // seconds the real video may play out of sync before we show the art instead
+const NEVER_STARTED_LIMIT = 90_000; // ms to wait for the video itself to start (ads, slow loading) before the art
 const SOFT = 0.12; // drift we nudge with playback rate
 
 type VideoInfo = NonNullable<NonNullable<Media>["video"]>;
@@ -68,9 +71,14 @@ export function VideoLayer({
   const player = useRef<any>(null);
   const ready = useRef(false);
   const current = useRef<string | null>(null);
-  const failed = useRef<Set<string>>(new Set());
+  const failed = useRef<Set<string>>(new Set()); // the player refused these (not embeddable): never retry
+  const gaveUp = useRef<Set<string>>(new Set()); // couldn't sync these during this play of the song only
+  const [, setGaveUpTick] = useState(0);
   const badSince = useRef<number | null>(null);
   const badTotal = useRef(0);
+  const loadedAt = useRef(0);
+  const everHealthy = useRef(false);
+  const lastSeek = useRef(0);
   const [showing, setShowing] = useState(false);
   const lastCcOff = useRef(0);
   const [isReady, setIsReady] = useState(false);
@@ -78,7 +86,13 @@ export function VideoLayer({
   getPos.current = getAudioPos;
 
   const video = media && media.video_id === audioVideoId ? media.video : null;
-  const wantId = enabled && video && video.synced && !failed.current.has(video.video_id) ? video.video_id : null;
+  const wantId =
+    enabled && video && video.synced && !failed.current.has(video.video_id) && !gaveUp.current.has(video.video_id) ? video.video_id : null;
+
+  // A new song is a fresh chance for every video (an ad or a slow start last time isn't a reason to skip it now).
+  useEffect(() => {
+    gaveUp.current.clear();
+  }, [audioVideoId]);
 
   useEffect(() => onShowing(showing), [showing, onShowing]);
 
@@ -100,9 +114,12 @@ export function VideoLayer({
               player.current.mute();
               setIsReady(true);
             },
-            onError: () => {
-              if (current.current) failed.current.add(current.current);
+            onError: (e: any) => {
+              // 2/5 are a bad request or an HTML5 hiccup: worth another go next time. 100/101/150: gone or not embeddable.
+              if (current.current) (e?.data === 2 || e?.data === 5 ? gaveUp : failed).current.add(current.current);
+              current.current = null;
               setShowing(false);
+              setGaveUpTick((x) => x + 1);
             },
           },
         });
@@ -140,6 +157,8 @@ export function VideoLayer({
       current.current = wantId;
       badSince.current = null;
       badTotal.current = 0;
+      loadedAt.current = Date.now();
+      everHealthy.current = false;
       setShowing(false);
       p.loadVideoById({ videoId: wantId, startSeconds: Math.max(0, (video ? videoTime(video, getPos.current() + 0.4) : null) ?? 0) });
       p.mute();
@@ -180,7 +199,10 @@ export function VideoLayer({
       const drift = cur - target;
       if (state === 1 && durOk) {
         if (Math.abs(drift) > HARD_SEEK) {
-          p.seekTo(target + 0.25, true);
+          if (Date.now() - lastSeek.current > SEEK_GAP) {
+            lastSeek.current = Date.now();
+            p.seekTo(target + 0.25, true);
+          }
         } else if (Math.abs(drift) > SOFT) {
           // Nudge as gently as the player allows (some offer 0.05 steps, older ones only 0.25).
           const want = drift > 0 ? 0.9 : 1.1;
@@ -210,14 +232,19 @@ export function VideoLayer({
       const now = Date.now();
       if (healthy) {
         badSince.current = null;
+        everHealthy.current = true;
         setShowing(true);
       } else if (playing) {
         badSince.current ??= now;
         if (now - badSince.current > 1200) setShowing(false);
-        badTotal.current += 0.25;
-        if (badTotal.current > 25 && !showing) {
-          // give up on this video for this song: art mode
-          failed.current.add(id);
+        // Only the real video playing out of step counts against it. An ad in front of it (a different
+        // duration) or a slow load doesn't: those used to use up the budget and drop the video for good.
+        if (state === 1 && durOk) badTotal.current += 0.25;
+        const neverStarted = !everHealthy.current && now - loadedAt.current > NEVER_STARTED_LIMIT;
+        if (!showing && (badTotal.current > OUT_OF_SYNC_LIMIT || neverStarted)) {
+          // give up on this video for the rest of this song: art mode
+          gaveUp.current.add(id);
+          setGaveUpTick((x) => x + 1);
           current.current = null;
           try {
             p.stopVideo();

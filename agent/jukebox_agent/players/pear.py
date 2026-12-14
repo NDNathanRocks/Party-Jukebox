@@ -73,14 +73,21 @@ def _len_seconds(text: str | None) -> int:
         return 0
 
 
-def queue_counterparts(queue: dict[str, Any]) -> list[dict[str, Any]]:
+def queue_counterparts(queue: dict[str, Any], limit: int | None = None) -> list[dict[str, Any]]:
     """YouTube Music's own song <-> official video pairs from the (signed-in) queue.
 
     Each wrapper item carries the counterpart video plus a segmentMap saying which part of the
     song lines up with which part of the video, the same data YTM uses for its Song/Video toggle.
+    With a limit, the songs around the current one come first: in a long queue the first entries are
+    songs played hours ago, and the new ones (the ones the TV needs) never made the cut.
     """
     out = []
-    for item in queue.get("items") or []:
+    items = queue.get("items") or []
+    _, sel = queue_video_ids(queue)
+    start = max(0, sel - 2)
+    for item in items[start:] + items[:start][::-1]:  # then the most recently played
+        if limit is not None and len(out) >= limit:
+            break
         w = item.get("playlistPanelVideoWrapperRenderer")
         if not w:
             continue
@@ -121,6 +128,8 @@ class PearPlayer:
         self._emit: Emit | None = None
         self._q_cache: tuple[float, dict[str, Any]] | None = None
         self._pairs_task: asyncio.Task | None = None
+        # One queue change at a time: overlapping inserts from retried commands each added a copy of the song.
+        self._queue_lock = asyncio.Lock()
 
     # ----------------------------------------------------------- auth/http
     async def _auth(self) -> None:
@@ -241,12 +250,12 @@ class PearPlayer:
             await asyncio.sleep(delay)
             try:
                 q = await self._queue(max_age=5)
-                pairs = queue_counterparts(q)
+                pairs = queue_counterparts(q, limit=80)
             except Exception as e:  # noqa: BLE001 - optional extra; never break playback
                 log.debug("queue read for video pairs failed: %s", e)
                 return
             if pairs:  # sent whole each time: the server may have restarted and forgotten them
-                await emit({"type": "video_pairs", "items": pairs[:80]})
+                await emit({"type": "video_pairs", "items": pairs})
             await self._trim_played(q)
 
         self._emit = emit
@@ -303,7 +312,7 @@ class PearPlayer:
             spots = [i for i, v in enumerate(ids) if v == video_id and (i > sel or not ahead_only)]
             if spots or time.time() >= end:
                 break
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(0.5)  # each read is the whole queue: don't hammer Pear while it's inserting
         if not spots:
             return None
         idx = min(spots, key=lambda i: (i <= sel, abs(i - (sel + 1))))
@@ -316,18 +325,34 @@ class PearPlayer:
             raise PlayerError(f"unplayable: {video_id} is not available on YouTube Music here")
         return idx
 
+    async def _already_next(self, video_id: str) -> bool:
+        """Is video_id already the entry right after the current song? (A command retried after a timeout:
+        Pear did the insert, it was just slow to say so.)"""
+        ids, sel = queue_video_ids(await self._queue(max_age=5))
+        return sel >= 0 and sel + 1 < len(ids) and ids[sel + 1] == video_id
+
+    async def _insert_next(self, video_id: str, wait: float) -> int | None:
+        """Put video_id right after the current song, unless it's there already. Returns its queue index."""
+        if not await self._already_next(video_id):
+            # Verified against Pear 3.12: INSERT_AT_END lands past the loaded part of a long
+            # queue, so always insert right after the current item.
+            await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
+            self._q_cache = None
+        # Wait until the entry shows up, and never start a dead one.
+        return await self._check_inserted(video_id, wait=wait)
+
     async def queue_next(self, video_id: str, **meta: Any) -> None:
-        await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
-        await self._check_inserted(video_id, wait=2.0)
+        async with self._queue_lock:
+            await self._insert_next(video_id, wait=2.0)
         if getattr(self, "_emit", None):
             self._send_pairs_soon(self._emit)
 
     async def play_now(self, video_id: str, **meta: Any) -> None:
-        # Verified against Pear 3.12: INSERT_AT_END lands past the loaded part of a long
-        # queue, so always insert right after the current item.
-        await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
-        # Wait until the entry shows up, and never start a dead one.
-        idx = await self._check_inserted(video_id, wait=3.0)
+        async with self._queue_lock:
+            await self._play_now(video_id)
+
+    async def _play_now(self, video_id: str) -> None:
+        idx = await self._insert_next(video_id, wait=3.0)
         before = self._last_video
         # Jump straight to it. Measured Dec 13 on Pear 3.12.1: POST /next answers 204 and does nothing, so going
         # through "next" first cost a 6 s timeout on every skip. Selecting the queue entry starts it in ~1 s.

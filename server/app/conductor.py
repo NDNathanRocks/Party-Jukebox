@@ -245,7 +245,9 @@ class Conductor:
             elif await self._start_something("autoplay replaced"):
                 self.external_since = None
                 return
-        if self.handed is None and rem <= self.preload:
+        if self.handed is None and rem <= self.preload and now - self.last_cmd_at >= self._retry_wait():
+            # (after a failed hand-off, wait longer each time: retrying a struggling Pear every tick kept it
+            # pinned for an hour on Dec 13, until it froze with a "wait or quit" dialog)
             nxt = self.engine.take_next()
             if nxt:
                 await self._hand(nxt[0], "queue_next")
@@ -255,6 +257,10 @@ class Conductor:
             nxt = self.engine.take_next()
             if nxt:
                 await self._hand(nxt[0], "play_now")
+
+    def _retry_wait(self) -> float:
+        """Seconds to leave between player commands: none while they work, then 4, 8, 16, 30 s after failures."""
+        return 0.0 if self.fail_streak == 0 else min(30.0, 2.0 * 2 ** self.fail_streak)
 
     async def _start_something(self, why: str) -> bool:
         """Start our next pick now. False if it's too soon after the last command, or nothing was started."""

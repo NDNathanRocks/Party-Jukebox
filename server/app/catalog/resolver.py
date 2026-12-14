@@ -370,27 +370,37 @@ class Resolver:
             best = {"video_id": info.video_id, "duration": info.duration, "synced": True, "offset": 0.0}
         else:
             ids: list[str] = [hint] if hint else []
-            try:
-                vids = await self._cat("search_videos", f"{track.artist} {track.title}", 10,
-                                       cache_key=("v", fold(f"{track.artist} {track.title}")))
-            except LookupError_:
-                vids = []
             want_t, want_a = core_title(track.title), primary_artist(track.artist)
-            scored = []
-            for c in vids:
-                if c.video_type != "MUSIC_VIDEO_TYPE_OMV":
-                    continue
-                ts = similarity(want_t, core_title(c.track.title))
-                as_ = similarity(want_a, primary_artist(c.track.artist)) if c.track.artist else 0
-                if ts >= 0.75 and as_ >= 0.7:
-                    t = fold(c.track.title)
-                    # Fan uploads get mislabelled as official videos: lyric videos, translations,
-                    # covers, live cuts. Their burned-in text clashes with our lyrics.
-                    penalty = 10 if NOT_A_REAL_VIDEO.search(t) else 0
-                    penalty += 0 if as_ >= 0.9 else 2
-                    penalty -= 1 if "official video" in t or "official music video" in t else 0
-                    scored.append((penalty, abs(c.track.duration - track.duration), c.track.video_id))
-            scored.sort()
+
+            def score(vids: list) -> list[tuple[int, float, str]]:
+                scored = []
+                for c in vids:
+                    if c.video_type != "MUSIC_VIDEO_TYPE_OMV":
+                        continue
+                    ts = similarity(want_t, core_title(c.track.title))
+                    as_ = similarity(want_a, primary_artist(c.track.artist)) if c.track.artist else 0
+                    if ts >= 0.75 and as_ >= 0.7:
+                        t = fold(c.track.title)
+                        # Fan uploads get mislabelled as official videos: lyric videos, translations,
+                        # covers, live cuts. Their burned-in text clashes with our lyrics.
+                        penalty = 10 if NOT_A_REAL_VIDEO.search(t) else 0
+                        penalty += 0 if as_ >= 0.9 else 2
+                        penalty -= 1 if "official video" in t or "official music video" in t else 0
+                        scored.append((penalty, abs(c.track.duration - track.duration), c.track.video_id))
+                return scored
+
+            scored: list[tuple[int, float, str]] = []
+            # YouTube's video results vary from call to call, and live cuts, lyric videos and other songs by the
+            # artist can crowd the official video out entirely: if the plain search has no usable one, ask by name.
+            for q in (f"{track.artist} {track.title}", f"{track.artist} {track.title} official video"):
+                try:
+                    vids = await self._cat("search_videos", q, 10, cache_key=("v", fold(q)))
+                except LookupError_:
+                    vids = []
+                scored += score(vids)
+                if any(p < 10 for p, _, _ in scored):
+                    break
+            scored = sorted(set(scored))
             ids += [v for p, _, v in scored[:4] if p < 10]
             for vid in ids:
                 try:
