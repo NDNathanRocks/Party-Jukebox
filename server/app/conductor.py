@@ -38,7 +38,8 @@ class Conductor:
         self.clock = clock
         self.handed: str | None = None  # video id given to the player as "next"
         self.handed_track: Track | None = None
-        self.misses: dict[str, int] = {}  # video id -> times the player was given it but didn't play it
+        self.misses: dict[str, int] = {}
+        self.fail_streak = 0  # player commands failed in a row: back off so a struggling player isn't hammered  # video id -> times the player was given it but didn't play it
         self.skip_for: str | None = None  # a skip of this (current) video id is owed: retried until it happens
         self.skip_tries = 0
         self._skip_lock = asyncio.Lock()
@@ -226,7 +227,8 @@ class Conductor:
                     await self._start_something("player stopped at end")
             return
         self.stopped_since = None
-        if self.skip_for == np.track.video_id and now - self.last_cmd_at > 5 and not self._skip_lock.locked():
+        if (self.skip_for == np.track.video_id and now - self.last_cmd_at > min(30, 5 * 2 ** self.fail_streak)
+                and not self._skip_lock.locked()):
             # A skip the room asked for didn't go through (player hiccup): keep at it, a few times.
             if self.skip_tries < 4:
                 log.info("retrying skip of %s", np.track.title)
@@ -256,8 +258,8 @@ class Conductor:
 
     async def _start_something(self, why: str) -> bool:
         """Start our next pick now. False if it's too soon after the last command, or nothing was started."""
-        if self.clock() - self.last_cmd_at < 4:
-            return False  # give the last command time to land
+        if self.clock() - self.last_cmd_at < min(30, 4 * 2 ** self.fail_streak):
+            return False  # give the last command time to land (longer after failures)
         nxt = self.engine.take_next()
         if not nxt:
             return False
@@ -278,6 +280,7 @@ class Conductor:
             except Exception as e:  # noqa: BLE001
                 self.last_error = f"{action} failed: {e!r}"
                 log.warning(self.last_error)
+                self.fail_streak += 1
                 self._release_handed(track.video_id)
                 self.notify()
                 return False
@@ -288,8 +291,10 @@ class Conductor:
                 self._release_handed(track.video_id)
                 if "unplayable" in err:
                     await self._on_unplayable(track)
-                elif "did not start" in err:
-                    await self._missed(track)
+                elif "skipped the song" in err:
+                    await self._missed(track)  # it played something else instead: ours can't play here
+                # "did not start (no response)" is a slow or stuck player, not a bad song: just try later
+                self.fail_streak += 1
                 self.notify()
                 return False
             np = self.engine.now_playing
@@ -298,6 +303,7 @@ class Conductor:
             self.handed_track = track
             self.handed_at = self.clock()
             self.last_error = ""
+            self.fail_streak = 0
             self.notify()
             return True
 
@@ -391,7 +397,7 @@ class Conductor:
         while nxt and not ok and tried < 4:
             tried += 1
             ok = await self._hand(nxt[0], "play_now")
-            if not ok and "unplayable" not in self.last_error and self.misses.get(nxt[0].video_id, 0) < 2:
+            if not ok and "unplayable" not in self.last_error and "skipped the song" not in self.last_error:
                 break
             if not ok:
                 nxt = self.engine.take_next()  # the swapped-in copy, or whatever is next

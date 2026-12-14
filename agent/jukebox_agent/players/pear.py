@@ -300,6 +300,7 @@ class PearPlayer:
         await self._req("POST", "/queue", json={"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
         await asyncio.sleep(0.8)
         await self._check_inserted(video_id)  # before pressing next: never skip the current song for a dead entry
+        before = self._last_video
         if r.status_code == 204:
             # Fresh player with nothing loaded: jump to the inserted item by index.
             await self._jump_to(video_id)
@@ -310,7 +311,10 @@ class PearPlayer:
             await self._jump_to(video_id)
             if not await self._wait_for_video(video_id, 5, give_up_on_other=True):
                 await self._check_inserted(video_id)  # dead by now? then say so ("unplayable: ...")
-                raise PlayerError("player did not start the song")
+                if self._last_video not in (before, video_id):
+                    # responsive, but it played something else in its place: it skipped ours
+                    raise PlayerError(f"player skipped the song (it played {self._last_video})")
+                raise PlayerError("player did not start the song (no response)")
         await self._req("POST", "/play")
         self._spawn_cleanup(video_id)
 

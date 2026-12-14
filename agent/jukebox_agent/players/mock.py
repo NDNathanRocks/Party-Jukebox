@@ -134,7 +134,7 @@ class MockPlayer:
         self.queue.insert(0, self._meta(video_id, meta))
         await self._advance()
         if video_id in self.silent_dead:
-            raise PlayerError("player did not start the song")
+            raise PlayerError(f"player skipped the song (it played {self.cur and self.cur['video_id']})")
 
     async def next(self) -> None:
         self._require()
