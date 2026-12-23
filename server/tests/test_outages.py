@@ -54,6 +54,25 @@ async def test_alone_a_song_the_player_skips_silently_doesnt_stop_the_rest(tmp_p
         assert await end_of_song(player) == "good"
 
 
+async def test_a_line_that_died_unnoticed_doesnt_let_autoplay_in(tmp_path):
+    """It takes up to 50 s to notice a dead connection. A song that ends in that time still gets ours next."""
+    async with cut_off(tmp_path, ["good"]) as (a, player):
+        a.server_connected = True
+        a.heard_from_server()
+        await player.seek(player.cur["duration"] - 8)
+        await wait_for(lambda: player.cur["video_id"] != "first", timeout=12, msg="first to end")
+        assert player.cur["video_id"] == "good"
+
+
+async def test_what_the_server_handed_over_is_left_alone(tmp_path):
+    async with cut_off(tmp_path, ["hinted"]) as (a, player):
+        a.server_connected = True
+        await a._command({"id": 1, "action": "queue_next", "args": {"video_id": "picked", "duration": 200}})
+        a.heard_from_server()
+        assert await end_of_song(player) == "picked"
+        assert player.queue == []
+
+
 class Void:
     """A socket whose other end is gone, though nobody has noticed yet: sending works, nothing arrives."""
 
@@ -95,9 +114,9 @@ async def test_a_song_that_played_while_cut_off_isnt_played_again(rig):
         await wait_for(lambda: rig.party.conductor.handed, msg="Toxic is handed over")
         rig.agent.ws = Void()  # the line is dead, but the agent doesn't know
         await wait_for(lambda: rig.player.cur["title"] == "Toxic", timeout=14, msg="Toxic plays")
-        assert (await end_of_song(rig.player)).startswith("auto")
+        await end_of_song(rig.player)
+        assert rig.player.cur["title"] == "Africa"  # not Toxic again, and no autoplay
         await rig.agent_link_drops()
-        await wait_for(lambda: rig.player.cur["title"] == "Africa", timeout=12, msg="Africa plays, not Toxic again")
         await wait_for(lambda: rig.party.conductor.ready, timeout=20, msg="agent back")
         await wait_for(lambda: rig.party.engine.now_playing.track.title == "Africa", msg="the server knows")
         assert rig.party.engine._all_pending() == []

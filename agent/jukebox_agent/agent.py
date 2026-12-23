@@ -61,7 +61,7 @@ class Agent:
         self._heard = 0.0  # when the server last said anything
         self._started: list[tuple[float, str]] = []  # every song that started, and when
         self._tried: dict[str, int] = {}  # songs we queued during an outage, or that failed: how often
-        self._lined_up_during: str | None = None  # the song that was on when we queued the next one
+        self._lined_up_during: str | None = None  # the song that was on when the next one was last lined up
         self._tasks: set[asyncio.Task] = set()
         self._filler: dict[str, Any] | None = None
 
@@ -86,7 +86,6 @@ class Agent:
     def heard_from_server(self) -> None:
         self._heard = self.clock()
         self._tried.clear()
-        self._lined_up_during = None
 
     def played_unreported(self, now_id: str | None = None) -> list[str]:
         """Songs that started after we last heard from the server, so it may not know (a dead line takes up to
@@ -132,7 +131,8 @@ class Agent:
         self._stop.set()
 
     async def _autopilot_loop(self) -> None:
-        """While the cloud is unreachable, queue the next song ourselves as each one is about to end.
+        """While the cloud is unreachable, queue the next song ourselves as each one is about to end. A dead line
+        can take 50 s to notice, so we also step in, later, when the server should have handed one over but didn't.
 
         The server keeps us told what should play next (``next_hint``: the next dozen, in order), so the music
         never stops and YouTube's autoplay never takes over, even if the internet is out for a while. What
@@ -142,7 +142,7 @@ class Agent:
             await asyncio.sleep(1)
             try:
                 cur = self.player.current()
-                if self.server_connected or not self.player.connected:
+                if not self.player.connected:
                     continue
                 if not cur or not cur.get("is_playing") or not cur.get("duration"):
                     continue
@@ -153,9 +153,9 @@ class Agent:
                              and self._tried.get(h["video_id"], 0) < 3), None)
                 if not hint:
                     continue
-                lead = 12 * max(1.0, getattr(self.player, "speed", 1.0) / 6)  # mock players run fast
+                lead = (5 if self.server_connected else 12) * max(1.0, getattr(self.player, "speed", 1.0) / 6)  # mock players run fast
                 if cur["duration"] - cur["position"] <= lead:
-                    log.warning("cloud unreachable: queueing %s myself", hint.get("title"))
+                    log.warning("nothing from the server: queueing %s myself", hint.get("title"))
                     vid = hint["video_id"]
                     try:
                         await self.player.queue_next(**{k: hint.get(k) for k in ("video_id", "title", "artist", "duration", "thumbnail")})
@@ -242,7 +242,9 @@ class Agent:
         p = self.player
         try:
             if action == "queue_next":
+                cur = p.current()
                 await p.queue_next(**args)
+                self._lined_up_during = cur["video_id"] if cur else None
             elif action == "play_now":
                 await p.play_now(**args)
             elif action == "next":
