@@ -49,6 +49,7 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B22 | P2 | `Add.tsx` | A link shared from another app is lost if the server is slow to answer | Keep it until it has been looked up | fixed |
 | B23 | P2 | `conductor.player_cmd` | A Play that times out but works leaves the party marked as paused: nothing follows the song | Only a failed Pause is rolled back | fixed |
 | B24 | P2 | `motion.ts` | The first reorder after opening the queue threw every row 175 px off | Measure rows inside the list | fixed |
+| B25 | P2 | agent autopilot | A dead connection takes up to 50 s to notice; a song ending in that time was followed by YouTube's autoplay | With 5 s left and nothing handed over, the agent lines up the next song itself | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |
 | S02 | P1 | `main.py` add | A phone can name any YouTube video for the TV to play (`video_hint`) | The server remembers its own hints; the client's is ignored | fixed |
