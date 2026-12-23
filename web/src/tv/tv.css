@@ -93,6 +93,9 @@
   top: 10vh;
   bottom: 24vh;
 }
+.tv.announcing:not(.mode-info) .tv-lyrics-wrap {
+  top: 24vh; /* room for the announcement */
+}
 .tv-lyrics {
   position: absolute;
   inset: 0;
@@ -271,7 +274,7 @@
 }
 .tv .strip-sub {
   padding-top: 0.4vh;
-  font-size: 2.05vh;
+  font-size: 2.3vh;
 }
 .tv-score {
   flex: none;
@@ -285,16 +288,10 @@
   border-radius: 0.4vh;
   background: var(--gold);
   color: var(--ink);
-  animation: tv-key 500ms var(--ease);
 }
 .tv-score.neg {
   background: var(--red);
   color: #fff;
-}
-@keyframes tv-key {
-  from {
-    transform: scale(1.5);
-  }
 }
 
 /* ---------- now playing ---------- */
@@ -494,7 +491,7 @@
   right: 35vw;
   width: fit-content;
   margin: 0 auto;
-  z-index: 6;
+  z-index: 3; /* a guest's record moment passes in front */
   font: 400 3.6vh/1.15 var(--serif);
   text-align: center;
   text-wrap: balance;

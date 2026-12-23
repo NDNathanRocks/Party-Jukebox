@@ -71,6 +71,13 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | U08 | P2 | TV | A long announcement covered the QR code, and slid in diagonally | Keep it over the lyrics; no transform clash | fixed |
 | U09 | P3 | guest | The page jumped down 52 px when the first state arrived (CLS 0.048) | Loading shape matches the real header (CLS 0.001) | fixed |
 | U10 | P3 | TV | Half the side was empty with no requests | The QR code grows and invites the next song | fixed |
+| U11 | P2 | `Queue.tsx` | Your own new song faded out and in again each time it moved down the list | The entrance plays once | fixed |
+| U12 | P2 | `Tv.tsx` | "X added" cards piled up over Up next | One card, and a burst shares it ("Jonas added 3 songs") | fixed |
+| U13 | P2 | `Guest.tsx` | "No connection" stayed after the phone was back, and said the same as the banner | Cleared on reconnect; while the banner shows, only what failed | fixed |
+| U14 | P3 | `Add.tsx` | Adding several songs meant searching again each time | The search stays; songs already queued are marked | fixed |
+| U15 | P3 | guest, TV | An announcement couldn't be put away, and sat on the lyrics | A close button on phones; the lyrics move down on the TV. It stays until the host takes it down, and the host page now says so | fixed |
+| U16 | P3 | guest | Why the queue is in that order wasn't clear; your own skip vote barely showed; a phone on its side showed no song | One line of explanation; a lit key; a flat header | fixed |
+| U17 | P3 | host | The guest list looked cut off; two guests with one name looked the same; an unset volume read 70% | "Show all"; when they joined; "Unchanged" on a dimmed slider | fixed |
 
 S01 still needs the owner: set a new `HOST_PIN` on Render.
 

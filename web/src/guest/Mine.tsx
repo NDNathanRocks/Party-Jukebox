@@ -4,7 +4,7 @@ import { useTick } from "../shared/hooks";
 import { serverNow } from "../shared/live";
 import { etaLabel, etaMinutes } from "../shared/logic";
 import type { PartyState, QueueItem } from "../shared/types";
-import { Art, StripSkeletons } from "../shared/ui";
+import { Art, Record, StripSkeletons } from "../shared/ui";
 import type { Say } from "./Guest";
 
 interface Props {
@@ -39,7 +39,7 @@ export function MineView({ st, offset, onErr, say, onAdd, me, onRename }: Props)
         <StripSkeletons n={3} />
       ) : !mine.length ? (
         <div className="g-empty">
-          <span className="g-slot" aria-hidden />
+          <Record id="none" spinning={false} />
           <h2>No songs waiting</h2>
           <p>Songs you add show up here until they play.</p>
           <button className="btn" onClick={onAdd}>

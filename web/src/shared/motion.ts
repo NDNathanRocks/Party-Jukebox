@@ -48,3 +48,14 @@ export function useFlip(list: RefObject<HTMLElement | null>, order: string, dura
     last.current = now;
   }, [list, order, duration]);
 }
+
+/** A number that gives a little kick when it changes. Not a CSS entrance: those also replay whenever React moves
+ * the row it sits in. */
+export function useKick(el: RefObject<HTMLElement | null>, value: number, from: Keyframe, duration = 240) {
+  const was = useRef(value);
+  useLayoutEffect(() => {
+    if (was.current === value) return;
+    was.current = value;
+    if (!calm()) el.current?.animate?.([from, {}], { duration, easing: EASE_OUT });
+  });
+}

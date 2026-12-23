@@ -45,8 +45,11 @@ test("a phone that drops out mid-party says so, keeps its queue, and catches up"
   const down = jo.locator(".strip", { hasText: song }).getByRole("button", { name: "Vote down" });
   await down.click();
   await until("Jo's vote", async () => (await down.getAttribute("aria-pressed")) === "true");
+  await ivy.locator(".strip .key.up").first().click();
+  await ivy.getByText("That didn't go through.").waitFor();
   await ivy.context().setOffline(false);
   await ivy.getByText("No connection.").waitFor({ state: "detached" });
+  assert.equal(await ivy.getByText("That didn't go through.").count(), 0);
   await until("Ivy to catch up", async () => (await titles(ivy)).join() === (await titles(jo)).join());
 });
 
@@ -108,6 +111,50 @@ test("a vote moves only the songs that change places", async () => {
   assert.ok(up.length && up.every(([, y]) => y > 0), "the song that was voted up comes from below");
 });
 
+test("your own new song makes its entrance once, however often it moves", async () => {
+  const pia = await party.guest("Pia");
+  await pia.getByRole("button", { name: "Add a song" }).click();
+  await pia.getByRole("searchbox").fill("espresso");
+  await pia.getByRole("button", { name: /^Add Espresso by/ }).click();
+  await pia.locator(".strip.fresh", { hasText: "Espresso" }).waitFor();
+  await pia.locator(".strip.fresh").waitFor({ state: "detached" });
+  await pia.getByRole("button", { name: "Add a song" }).click();
+  assert.equal(await pia.getByRole("searchbox").inputValue(), "espresso"); // the search is still there
+  await pia.locator(".strip.house", { hasText: "Espresso" }).getByText("In the queue").waitFor();
+  await pia.getByRole("button", { name: "Queue", exact: false }).first().click();
+  const mine = pia.locator(".strip", { hasText: "Espresso" });
+  await mine.getByRole("button", { name: /Vote up/ }).click();
+  await pia.waitForTimeout(900);
+  await pia.evaluate(() => {
+    window.low = 1;
+    const look = () => {
+      for (const el of document.querySelectorAll("[data-flip]")) window.low = Math.min(window.low, +getComputedStyle(el).opacity);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const at = async () => (await titles(pia)).findIndex((t) => t === "Espresso");
+  const was = await at();
+  await mine.getByRole("button", { name: "Vote down" }).click();
+  await until("it to move down", async () => (await at()) > was);
+  await pia.waitForTimeout(700);
+  assert.equal(await pia.evaluate(() => window.low), 1);
+});
+
+test("a burst of new songs gets one card on the TV", async () => {
+  const [tv, quin, rae] = await Promise.all([party.open("/tv", { width: 1920, height: 1080 }), party.guest("Quin"), party.guest("Rae")]);
+  await tv.locator(".tv-np").waitFor();
+  for (const [p, song] of [[quin, "Hey Ya"], [rae, "Uptown Funk"], [quin, "Sleigh Ride"]]) {
+    await p.getByRole("button", { name: "Add a song" }).click();
+    await p.getByRole("searchbox").fill(song);
+    await p.getByRole("button", { name: new RegExp(`^Add ${song}`) }).first().click();
+  }
+  await tv.locator(".tv-toast", { hasText: "Quin and Rae added 3 songs" }).waitFor();
+  assert.equal(await tv.locator(".tv-toast").count(), 1);
+  const [card, list] = await Promise.all([tv.locator(".tv-toast").boundingBox(), tv.locator(".tv-next").boundingBox()]);
+  assert.ok(card.y >= list.y + list.height, "the card must not cover Up next");
+});
+
 test("a link shared from another app survives a slow start", async () => {
   const page = await party.open("/", { storage: {} });
   await page.getByLabel("Your name").fill("Oli");
@@ -143,13 +190,16 @@ test("the host signs in, runs the music and the TV, and is asked for the PIN aga
   await host.getByLabel("Announcement").fill("Cake time");
   await host.getByRole("button", { name: "Show", exact: true }).click();
   await Promise.all([tv.getByText("Cake time").waitFor(), lee.getByText("Cake time").waitFor()]);
-  await host.getByRole("button", { name: "Take it down" }).click();
+  await lee.getByRole("button", { name: "Hide this announcement" }).click();
   await lee.getByText("Cake time").waitFor({ state: "detached" });
+  await host.getByRole("button", { name: "Take it down" }).click();
+  await tv.getByText("Cake time").waitFor({ state: "detached" });
   await host.getByRole("button", { name: "Party info" }).click();
   await tv.locator(".tv-info").waitFor();
   await host.getByRole("button", { name: "Video and lyrics" }).click();
 
   await host.getByRole("button", { name: "Party", exact: true }).click();
+  await host.getByRole("button", { name: /^Show all \d+$/ }).click(); // more guests than fit
   await host.getByRole("button", { name: "Ban Lee" }).click(); // asks first
   await host.getByRole("button", { name: "Yes, ban Lee" }).click();
   await lee.getByText("The host has removed you from the jukebox.").waitFor();

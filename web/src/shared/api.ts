@@ -94,7 +94,7 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
     if (opts.signal?.aborted) throw new ApiError(0, "cancelled", "");
     // Weak signal: one quiet retry, but only where repeating is harmless. A POST like "add" may have
     // reached the server even though the answer got lost, and sending it again would add it twice.
-    if (method !== "GET" && !opts.retry) throw new ApiError(0, "network", timedOut ? SLOW : OFFLINE);
+    if (method !== "GET" && !opts.retry) throw timedOut ? new ApiError(0, "slow", SLOW) : new ApiError(0, "network", OFFLINE);
     try {
       await new Promise((r) => setTimeout(r, 700));
       res = await attempt();

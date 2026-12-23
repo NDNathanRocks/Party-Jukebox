@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LINK_RE, etaLabel, etaMinutes, fmtTime, plural, positionAt, settleVotes } from "../src/shared/logic.ts";
+import { LINK_RE, addToCard, etaLabel, etaMinutes, fmtTime, names, plural, positionAt, settleVotes } from "../src/shared/logic.ts";
 
 test("times read like a player's", () => {
   assert.equal(fmtTime(65.9), "1:05");
@@ -41,4 +41,15 @@ test("plurals", () => {
   assert.equal(plural(1, "song"), "1 song");
   assert.equal(plural(0, "song"), "0 songs");
   assert.equal(plural(2, "song needs", "songs need"), "2 songs need");
+});
+
+test("a burst of new songs shares one card on the TV", () => {
+  let c = addToCard(null, "Ana", "Toxic");
+  assert.deepEqual(c, { n: 1, who: ["Ana"], title: "Toxic" });
+  c = addToCard(c, "Ana", "Africa");
+  assert.deepEqual(c, { n: 2, who: ["Ana"], title: "Africa" });
+  c = addToCard(addToCard(c, "Ben", "Valerie"), "Cleo", "Wannabe");
+  assert.equal(c.n, 4);
+  assert.equal(names(c.who), "Ana and 2 others");
+  assert.equal(names(["Ana", "Ben"]), "Ana and Ben");
 });

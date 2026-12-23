@@ -276,7 +276,8 @@ class Party:
             active = e.active_guest_ids()
             st["guests"] = sorted(
                 ({"id": g.id, "name": g.name, "muted": g.muted, "banned": g.banned,
-                  "active": g.id in active, "waiting": len(e.waiting_for(g.id))} for g in e.guests.values()),
+                  "active": g.id in active, "waiting": len(e.waiting_for(g.id)),
+                  "joined_at": g.joined_at} for g in e.guests.values()),
                 key=lambda g: (not g["active"], g["name"].lower()))
             st["filler"] = {"name": e.filler.name, "url": e.filler.source_url, "count": len(e.filler.tracks)}
             st["fallback_url"] = e.fallback_url

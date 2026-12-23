@@ -192,6 +192,9 @@
   height: 44px;
   cursor: pointer;
 }
+.h-volume.unknown input {
+  opacity: 0.45;
+}
 .h-volume output {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -214,12 +217,6 @@
   width: 44px;
   height: 44px;
   margin-right: var(--s-1);
-}
-.h-scroll {
-  max-height: 420px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--pine-2) transparent;
 }
 .h-text {
   flex: 1;

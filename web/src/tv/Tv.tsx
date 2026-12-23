@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../shared/api";
-import { fmtTime } from "../shared/logic";
+import { addToCard, fmtTime, names, type AddedCard } from "../shared/logic";
 import { Garland } from "../shared/Garland";
 import { estPosition, useLive } from "../shared/live";
 import { Qr } from "../shared/Qr";
 import type { Media, NowPlaying, PartyEvent, PosMsg, QueueItem, TvStatus } from "../shared/types";
-import { useFlip } from "../shared/motion";
+import { useFlip, useKick } from "../shared/motion";
 import { Art, Record } from "../shared/ui";
 import { Ambient } from "./Ambient";
 import { Lyrics } from "./Lyrics";
@@ -15,6 +15,8 @@ import "./tv.css";
 interface Toast {
   id: number;
   e: PartyEvent;
+  /** null: a song that had to be taken out */
+  card: AddedCard | null;
 }
 
 interface Floater {
@@ -28,7 +30,7 @@ const SPOTLIGHT_MS = 5200;
 const MAX_FLOATERS = 18; // a phone-mashing room must not bog the TV down
 
 export default function Tv() {
-  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [toast, setToast] = useState<Toast | null>(null);
   const [media, setMedia] = useState<Media | null>(null);
   const [joinUrl, setJoinUrl] = useState(location.origin);
   const [videoOn, setVideoOn] = useState(false);
@@ -48,10 +50,18 @@ export default function Tv() {
       return;
     }
     if (e.kind !== "added" && e.kind !== "unavailable") return;
-    const id = Date.now() + Math.random();
-    setToasts((t) => [...t.slice(-2), { id, e }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6500);
+    // One card at a time, so it never climbs over Up next. Bad news wins; a new song shows in the list anyway.
+    setToast((t) => {
+      if (e.kind === "unavailable") return { id: Date.now(), e, card: null };
+      if (t && !t.card) return t;
+      return { id: t?.id ?? Date.now(), e, card: addToCard(t?.card ?? null, e.by || "Someone", e.title) };
+    });
   }, []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 6500);
+    return () => clearTimeout(t);
+  }, [toast]);
   const onPos = useCallback((p: PosMsg) => {
     const prev = pos.current;
     pos.current = p;
@@ -186,7 +196,7 @@ export default function Tv() {
   };
 
   return (
-    <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}`} onDoubleClick={enterFullscreen}>
+    <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}${st?.announcement ? " announcing" : ""}`} onDoubleClick={enterFullscreen}>
       {/* background: ambient art, then the synced music video on top */}
       <Ambient src={np?.thumbnail} />
       <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getVideoPos} playing={playing} enabled={showVideo} onShowing={setVideoOn}
@@ -243,22 +253,24 @@ export default function Tv() {
       </div>
 
       <div className="tv-toasts" aria-live="polite">
-        {toasts.map(({ id, e }) => (
-          <div key={id} className="tv-toast">
-            <Art src={e.thumbnail} className="tv-toast-art" />
-            {e.kind === "unavailable" ? (
-              <div>
-                Not available on YouTube Music here, so it was taken out
-                <div className="tv-toast-title">{e.title}</div>
+        {toast && (
+          <div key={toast.id} className="tv-toast">
+            <Art src={toast.e.thumbnail} className="tv-toast-art" />
+            <div>
+              {!toast.card ? (
+                "Not available on YouTube Music here, so it was taken out"
+              ) : (
+                <>
+                  <b>{names(toast.card.who)}</b> added{toast.card.n > 1 && ` ${toast.card.n} songs`}
+                </>
+              )}
+              <div className="tv-toast-title">
+                {toast.e.title}
+                {toast.card && toast.card.n > 1 && ` and ${toast.card.n - 1} more`}
               </div>
-            ) : (
-              <div>
-                <b>{e.by}</b> added
-                <div className="tv-toast-title">{e.title}</div>
-              </div>
-            )}
+            </div>
           </div>
-        ))}
+        )}
       </div>
 
       {st && (playerDown || !live.connected) && (
@@ -288,6 +300,16 @@ export default function Tv() {
   );
 }
 
+function Score({ n }: { n: number }) {
+  const el = useRef<HTMLSpanElement>(null);
+  useKick(el, n, { transform: "scale(1.5)" }, 500);
+  return n ? (
+    <span ref={el} className={`tv-score${n < 0 ? " neg" : ""}`}>
+      {n > 0 ? `+${n}` : n}
+    </span>
+  ) : null;
+}
+
 /** The next songs as title strips. Votes move them, and they visibly change places. */
 function UpNext({ items }: { items: QueueItem[] }) {
   const list = useRef<HTMLOListElement>(null);
@@ -309,11 +331,7 @@ function UpNext({ items }: { items: QueueItem[] }) {
                 {q.artist}
               </div>
             </div>
-            {!q.locked && !q.filler && q.score !== 0 && (
-              <span key={q.score} className={`tv-score${q.score < 0 ? " neg" : ""}`}>
-                {q.score > 0 ? `+${q.score}` : q.score}
-              </span>
-            )}
+            {!q.locked && !q.filler && <Score n={q.score} />}
           </li>
         ))}
       </ol>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ApiError, api } from "../shared/api";
 import { IconCheck, IconClose, IconPlus } from "../shared/icons";
 import { LINK_RE, fmtTime, plural } from "../shared/logic";
@@ -18,13 +18,15 @@ interface Props {
   say: Say;
   onErr: (e: unknown) => void;
   onAdded: (itemId?: string) => void;
+  /** the last search, so coming back for another song from the same artist doesn't start over */
+  kept: RefObject<string>;
 }
 
-export function AddView({ st, say, onErr, onAdded }: Props) {
+export function AddView({ st, say, onErr, onAdded, kept }: Props) {
   // A link shared from another app (Android share target). It's kept until it has been looked up: with no
   // connection this view can go away and come back.
   const [shared] = useState(() => session.get("jukebox.shared") ?? "");
-  const [q, setQ] = useState(shared);
+  const [q, setQ] = useState(shared || kept.current);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Found | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -38,6 +40,7 @@ export function AddView({ st, say, onErr, onAdded }: Props) {
   // never replace a newer one or fill a box that has been cleared.
   useEffect(() => {
     const text = q.trim();
+    kept.current = LINK_RE.test(text) ? "" : q;
     if (q !== shared) session.set("jukebox.shared", null);
     setFailed(null);
     if (!text) {
@@ -74,7 +77,7 @@ export function AddView({ st, say, onErr, onAdded }: Props) {
       clearTimeout(t);
       ctl.abort();
     };
-  }, [q, shared, again, onErr]);
+  }, [q, shared, again, onErr, kept]);
 
   // If clipboard access is already granted (Android), offer a copied link without a tap.
   useEffect(() => {
@@ -124,7 +127,7 @@ export function AddView({ st, say, onErr, onAdded }: Props) {
           return;
         }
         say(`Added "${r.title}". Tell your friends to vote!`);
-        setQ("");
+        if (!kept.current) setQ(""); // a link has done its job; search results stay for the next pick
         onAdded(r.item_id);
       } catch (e) {
         onErr(e);
@@ -132,9 +135,10 @@ export function AddView({ st, say, onErr, onAdded }: Props) {
         setAdding(null);
       }
     },
-    [say, onAdded, onErr],
+    [say, onAdded, onErr, kept],
   );
-  const row = (t: TrackLite, i: number) => <Result key={t.ref ?? i} t={t} adding={adding === t.ref} full={!left} onAdd={add} />;
+  const queued = new Set(st?.queue.map((x) => `yt:${x.video_id}`));
+  const row = (t: TrackLite, i: number) => <Result key={t.ref ?? i} t={queued.has(t.ref ?? "") ? { ...t, status: "queued" } : t} adding={adding === t.ref} full={!left} onAdd={add} />;
 
   return (
     <div className="g-add">

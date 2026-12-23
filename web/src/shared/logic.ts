@@ -47,3 +47,18 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 
 /** Everything a phone might paste that we can look up directly. */
 export const LINK_RE = /(https?:\/\/\S+|spotify:(track|playlist|album):\w+)/i;
+
+/** What the TV says about new songs: one card at a time, and a burst of adds shares it. */
+export interface AddedCard {
+  n: number;
+  who: string[];
+  title: string;
+}
+export function addToCard(card: AddedCard | null, by: string, title: string): AddedCard {
+  if (!card) return { n: 1, who: [by], title };
+  return { n: card.n + 1, who: card.who.includes(by) ? card.who : [...card.who, by], title };
+}
+export function names(who: string[]): string {
+  if (who.length < 3) return who.join(" and ");
+  return `${who[0]} and ${who.length - 1} others`;
+}

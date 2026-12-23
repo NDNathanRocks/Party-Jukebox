@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ApiError, api, loadGuest, saveGuest, type GuestIdentity } from "../shared/api";
 import { Garland } from "../shared/Garland";
 import { useMedia } from "../shared/hooks";
-import { IconList, IconMe, IconPlus } from "../shared/icons";
+import { IconClose, IconList, IconMe, IconPlus } from "../shared/icons";
 import { useLive } from "../shared/live";
 import { settleVotes, type Votes } from "../shared/logic";
 import { session } from "../shared/store";
@@ -28,9 +28,14 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   const st = live.state;
   const [tab, setTab] = useState<Tab>(() => (session.get("jukebox.shared") ? "add" : "queue"));
   const wide = useMedia("(min-width: 1200px)"); // room for the queue and the search side by side
-  const [notice, setNotice] = useState<{ id: number; text: string; tone: "ok" | "warn" } | null>(null);
+  const [notice, setNotice] = useState<{ id: number; text: string; tone: "ok" | "warn"; offline?: boolean } | null>(null);
   const [votes, setVotes] = useState<Votes>({});
   const [fresh, setFresh] = useState<string | null>(null);
+
+  const [annGone, setAnnGone] = useState("");
+  const kept = useRef("");
+  const online = useRef(live.connected);
+  online.current = live.connected;
 
   const say = useCallback<Say>((text, tone = "ok") => setNotice({ id: Date.now(), text, tone }), []);
   useEffect(() => {
@@ -38,6 +43,11 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
     const t = setTimeout(() => setNotice(null), notice.tone === "warn" ? 6000 : 3500);
     return () => clearTimeout(t);
   }, [notice]);
+
+  // Back online: the message about being offline has had its day.
+  useEffect(() => {
+    if (live.connected) setNotice((n) => (n?.offline ? null : n));
+  }, [live.connected]);
 
   // The server doesn't know us (it restarted, say). Quietly ask for the same identity back, so our songs
   // are still ours once the party is restored. Only a real refusal sends people back to the name page.
@@ -73,7 +83,9 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
         void rejoin();
         return say("The jukebox just restarted. Try that again in a moment.", "warn");
       }
-      say(e.message, "warn");
+      // the banner already says there's no connection: here, only what came of the tap
+      const text = e.code === "network" && !online.current ? "That didn't go through. Try it again once you're back." : e.message;
+      setNotice({ id: Date.now(), text, tone: "warn", offline: e.code === "network" });
     },
     [say, rejoin],
   );
@@ -96,8 +108,11 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
     }
   };
 
+  // The entrance plays once: left on, it would start over every time the row moves down the list.
+  const settled = useCallback(() => setFresh(null), []);
   const added = (id?: string) => {
     setFresh(id ?? null);
+    setTimeout(settled, 5000); // if it never came into view
     if (!wide) go("queue");
   };
   const go = (t: Tab) => {
@@ -112,10 +127,10 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   const side: Tab = tab === "queue" ? "add" : tab;
   const shown = wide ? side : tab;
   const Side = wide ? "aside" : "div"; // beside the queue it's a landmark of its own; on a phone the queue is in it
-  const queue = <QueueView st={st} votes={votes} fresh={fresh} onVote={vote} onAdd={() => go("add")} />;
+  const queue = <QueueView st={st} votes={votes} fresh={fresh} onSettled={settled} onVote={vote} onAdd={() => go("add")} />;
   const views: Record<Tab, ReactNode> = {
     queue,
-    add: <AddView st={st} say={say} onErr={onErr} onAdded={added} />,
+    add: <AddView st={st} say={say} onErr={onErr} onAdded={added} kept={kept} />,
     mine: <MineView st={st} offset={live.offset} onErr={onErr} say={say} onAdd={() => go("add")} me={me} onRename={setMe} />,
   };
 
@@ -129,7 +144,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
       </header>
 
       <div className="g-room">
-        <Banners st={st} connected={live.connected} struggling={live.struggling} retry={live.retry} />
+        <Banners st={st} connected={live.connected} struggling={live.struggling} retry={live.retry} annGone={annGone} hideAnn={setAnnGone} />
         {wide && <main className="g-main">{queue}</main>}
         <Side className={wide ? "g-side" : "g-tabbed"} aria-label={wide ? "Your songs" : undefined}>
           <nav className="g-tabs" aria-label="Sections" data-on={shown}>
@@ -213,11 +228,22 @@ function Unreachable({ retry }: { retry: () => void }) {
   );
 }
 
-function Banners({ st, connected, struggling, retry }: { st: PartyState | null; connected: boolean; struggling: boolean; retry: () => void }) {
+interface BannersProps {
+  st: PartyState | null;
+  connected: boolean;
+  struggling: boolean;
+  retry: () => void;
+  /** the announcement this guest has read and put away */
+  annGone: string;
+  hideAnn: (text: string) => void;
+}
+
+function Banners({ st, connected, struggling, retry, annGone, hideAnn }: BannersProps) {
   if (!st) return null;
   const items: { key: string; text: string; tone?: string }[] = [];
   if (st.me?.banned) items.push({ key: "ban", text: "The host has removed you from the jukebox.", tone: "warn" });
-  if (st.announcement) items.push({ key: "ann", text: st.announcement });
+  const ann = st.announcement !== annGone && st.announcement;
+  if (ann) items.push({ key: "ann", text: st.announcement });
   if (st.rules.christmas_only) items.push({ key: "xmas", text: "The host asked for Christmas songs tonight." });
   if (st.rules.adds_paused) items.push({ key: "paused", text: "Requests are paused for a moment. You can still vote." });
   if (st.me?.muted) items.push({ key: "muted", text: "The host has paused your requests. You can still vote." });
@@ -236,8 +262,13 @@ function Banners({ st, connected, struggling, retry }: { st: PartyState | null; 
         </div>
       )}
       {items.map((b) => (
-        <div key={b.key} className={`g-banner ${b.tone ?? ""}`}>
-          {b.text}
+        <div key={b.key} className={`g-banner ${b.tone ?? ""}${b.key === "ann" ? " ann" : ""}`}>
+          <span>{b.text}</span>
+          {b.key === "ann" && (
+            <button className="g-put-away" onClick={() => hideAnn(b.text)} aria-label="Hide this announcement">
+              <IconClose size={18} />
+            </button>
+          )}
         </div>
       ))}
     </div>

@@ -287,7 +287,7 @@ function Transport({ st, offset, call }: P & { offset: number }) {
         </button>
       </div>
       {st.player.host_paused && <p className="h-dim">You paused the music, so the next song waits too.</p>}
-      <label className="h-volume">
+      <label className={`h-volume${drag === null && known === null ? " unknown" : ""}`}>
         <span>Volume</span>
         <input
           type="range"
@@ -299,7 +299,7 @@ function Transport({ st, offset, call }: P & { offset: number }) {
           onKeyUp={setVolume}
           onBlur={setVolume}
         />
-        <output>{drag ?? known ?? "Not set"}</output>
+        <output>{drag ?? known ?? "Unchanged"}</output>
       </label>
     </Card>
   );
@@ -567,7 +567,7 @@ function Announce({ st, call }: P) {
   const shown = st.announcement;
   return (
     <Card title="Announcement">
-      <p className="h-dim">{shown ? `Showing now: "${shown}"` : "Shows on the TV and on everyone's phone."}</p>
+      <p className="h-dim">{shown ? `Showing now: "${shown}"` : "Shows on the TV and on everyone's phone until you take it down."}</p>
       <form
         className="h-row"
         onSubmit={(e) => {
@@ -619,15 +619,18 @@ function Fallback({ st, call }: P) {
 /* ---------------------------------------------------------------- party */
 
 function Guests({ st, call }: P) {
+  // two Bens are told apart by when they joined
   const gs = (st.guests ?? []).filter((g) => g.id !== "host");
+  const twice = (name: string) => gs.filter((g) => g.name === name).length > 1;
+  const [all, setAll] = useState(false);
   const act = (action: string, id: string, ok: string) => call("/api/host/guest", { action, guest_id: id }, ok);
   return (
     <Card title={gs.length ? `Guests (${gs.length})` : "Guests"}>
       {!gs.length && <p className="h-dim">Nobody has joined yet. Guests scan the code on the TV.</p>}
-      <ul className="h-list h-scroll">
-        {gs.map((g) => (
+      <ul className="h-list">
+        {(all ? gs : gs.slice(0, 8)).map((g) => (
           <li key={g.id}>
-            <Text title={g.name} sub={[g.banned ? "banned" : g.muted ? "muted" : g.active ? "active" : "idle", g.waiting ? plural(g.waiting, "song") + " waiting" : ""].filter(Boolean).join(", ")} />
+            <Text title={g.name} sub={[g.banned ? "banned" : g.muted ? "muted" : g.active ? "active" : "idle", g.waiting ? plural(g.waiting, "song") + " waiting" : "", twice(g.name) ? `joined ${new Date(g.joined_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""].filter(Boolean).join(", ")} />
             {!g.banned && (
               <button className="h-act" onClick={() => act(g.muted ? "unmute" : "mute", g.id, g.muted ? `${g.name} can add songs again` : `${g.name} can't add songs for now`)} aria-label={`${g.muted ? "Unmute" : "Mute"} ${g.name}`}>
                 {g.muted ? "Unmute" : "Mute"}
@@ -643,6 +646,11 @@ function Guests({ st, call }: P) {
           </li>
         ))}
       </ul>
+      {gs.length > 8 && (
+        <button className="h-link" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${gs.length}`}
+        </button>
+      )}
     </Card>
   );
 }

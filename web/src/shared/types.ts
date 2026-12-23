@@ -116,7 +116,7 @@ export interface PartyState {
   // host only
   pin_is_published?: boolean;
   rules_full?: Record<string, number | boolean | string>;
-  guests?: { id: string; name: string; muted: boolean; banned: boolean; active: boolean; waiting: number }[];
+  guests?: { id: string; name: string; muted: boolean; banned: boolean; active: boolean; waiting: number; joined_at: number }[];
   filler?: { name: string; url: string; count: number };
   fallback_url?: string;
   clients?: { guest: number; tv: number };

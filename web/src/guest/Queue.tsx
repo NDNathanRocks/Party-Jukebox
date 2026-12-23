@@ -1,20 +1,22 @@
 import { useEffect, useRef } from "react";
 import { IconDown, IconUp } from "../shared/icons";
 import { fmtTime, plural, type Votes } from "../shared/logic";
-import { calm, useFlip } from "../shared/motion";
+import { calm, useFlip, useKick } from "../shared/motion";
 import type { PartyState, QueueItem, RecentSong } from "../shared/types";
-import { Art, StripSkeletons } from "../shared/ui";
+import { Art, Record, StripSkeletons } from "../shared/ui";
 
 interface Props {
   st: PartyState | null;
   votes: Votes;
   /** the song this guest just added: it drops into the rack */
   fresh: string | null;
+  /** it has landed */
+  onSettled: () => void;
   onVote: (q: QueueItem, v: number) => void;
   onAdd: () => void;
 }
 
-export function QueueView({ st, votes, fresh, onVote, onAdd }: Props) {
+export function QueueView({ st, votes, fresh, onSettled, onVote, onAdd }: Props) {
   const list = useRef<HTMLOListElement>(null);
   useFlip(list, st?.queue.map((q) => q.id).join() ?? "");
   const here = !!fresh && !!st?.queue.some((q) => q.id === fresh);
@@ -27,7 +29,7 @@ export function QueueView({ st, votes, fresh, onVote, onAdd }: Props) {
     return (
       <>
         <div className="g-empty">
-          <span className="g-slot" aria-hidden />
+          <Record id="none" spinning={false} />
           <h2>The queue is empty</h2>
           <p>{st.filler_name ? `"${st.filler_name}" keeps playing until someone adds a song.` : "Be the first to add a song."}</p>
           <button className="btn" onClick={onAdd}>
@@ -46,7 +48,8 @@ export function QueueView({ st, votes, fresh, onVote, onAdd }: Props) {
           {plural(st.queue.length, "song")}, {mins < 100 ? `${mins} min` : `${Math.floor(mins / 60)} h ${mins % 60} min`}
         </span>
       </div>
-      <ol className="strips" ref={list}>
+      {st.queue.length > 1 && <p className="g-hint">Votes decide the order, and everyone gets a turn.</p>}
+      <ol className="strips" ref={list} onAnimationEnd={(e) => e.animationName === "settle" && onSettled()}>
         {st.queue.map((q, i) => (
           <QueueStrip key={q.id} q={q} pos={i + 1} my={votes[q.id]?.value ?? q.my_vote ?? 0} fresh={q.id === fresh} canDown={st.rules.allow_downvotes} onVote={onVote} />
         ))}
@@ -59,6 +62,8 @@ export function QueueView({ st, votes, fresh, onVote, onAdd }: Props) {
 function QueueStrip({ q, pos, my, fresh, canDown, onVote }: { q: QueueItem; pos: number; my: number; fresh: boolean; canDown: boolean; onVote: Props["onVote"] }) {
   const score = q.score - (q.my_vote ?? 0) + my;
   const fixed = q.locked || q.filler;
+  const count = useRef<HTMLSpanElement>(null);
+  useKick(count, score, { transform: "translateY(35%)", opacity: 0 });
   const who = q.mine ? "you" : q.added_by;
   return (
     <li data-flip={q.id} className={`strip${q.locked ? " lit" : ""}${q.filler ? " house" : ""}${fresh ? " fresh" : ""}`}>
@@ -88,7 +93,7 @@ function QueueStrip({ q, pos, my, fresh, canDown, onVote }: { q: QueueItem; pos:
         <div className="keys" role="group" aria-label={`Vote on ${q.title}`}>
           <button className={`key up${my === 1 ? " on" : ""}`} onClick={() => onVote(q, 1)} aria-pressed={my === 1} aria-label={`Vote up. Score ${score}`}>
             <IconUp size={20} />
-            <span key={score}>{score}</span>
+            <span ref={count}>{score}</span>
           </button>
           {canDown && (
             <button className={`key down${my === -1 ? " on" : ""}`} onClick={() => onVote(q, -1)} aria-pressed={my === -1} aria-label="Vote down">

@@ -558,13 +558,6 @@ button:disabled {
 .key.up span {
   min-width: 1.1em;
   text-align: center;
-  animation: count 240ms var(--ease);
-}
-@keyframes count {
-  from {
-    transform: translateY(35%);
-    opacity: 0;
-  }
 }
 .key:focus-visible,
 .strip:focus-visible {
