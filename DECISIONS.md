@@ -149,3 +149,16 @@ and every skip pressed Pear's own "next", which just moved autoplay along.
 - **One socket per page.** A TV or phone waking up could open a second socket while the first was still
   connecting, so events like "Ana added …" showed twice. POSTs that aren't safe to repeat, like "add", are
   no longer retried blindly on a weak signal.
+
+## Premium pass (added Dec 23)
+
+- **The backup is merged, not only restored.** Phones rejoin a restarted server before the party PC does, which used
+  to make the server look "not empty" and drop the backup. The first agent to connect after a start now has its
+  backup merged in (if under 12 hours old), and phones ask for their old guest id back.
+- **Limits per address are sized for a house.** Everyone at a party shares one public address, so limits per address
+  are generous and the tight ones are per guest.
+- **No built-in PIN or token.** A missing setting locks people out instead of letting everyone in.
+- **The TV's backdrop is painted once.** A live 60 px blur was recomputed on each frame of a cross-fade: 24 fps at the
+  moment a song changed, on integrated graphics. The art is now drawn on a 64x36 canvas and stretched: 112 fps or more.
+- **Look:** a jukebox. Songs are paper title strips, votes are keys that light, now playing is a record in its sleeve.
+  The tokens are in `web/src/shared/base.css`; [DESIGN.md](DESIGN.md) says how they're meant to be used.

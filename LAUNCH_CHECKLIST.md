@@ -11,6 +11,14 @@ Do this once in the next few days, and again on **Dec 25, about an hour before g
 
 Pear Desktop is already installed (v3.12.1, it appears as "YouTube Music" in the Start menu), and `agent\agent.env` already holds the server address and agent token.
 
+## 0. Before deploying the December 23 version (3 minutes, once)
+
+This version has no built-in PIN or agent token: anything not set on Render locks everyone out, you included.
+
+- [ ] Render dashboard → **Environment**: check that `HOST_PIN` and `AGENT_TOKEN` are both set, and that `AGENT_TOKEN` matches `agent\agent.env`.
+- [ ] Give `HOST_PIN` a **new** value. The old one was printed in this public repo, so treat it as known.
+- [ ] After deploying, close the agent window and start `agent\start-agent.cmd` again, so the PC runs the new agent too.
+
 ## 1. Player (3 minutes)
 
 - [ ] Open **Pear Desktop** and make sure you're signed in to YouTube Music **Premium** (no ads).
@@ -37,24 +45,24 @@ Pear Desktop is already installed (v3.12.1, it appears as "YouTube Music" in the
 - [ ] **Phone A (on Wi-Fi):** scan the TV's QR code, enter a name, search "jingle bell rock", add it. A toast appears on the TV within a second.
 - [ ] **Phone B (mobile data, Wi-Fi off):** scan, join, and paste a Spotify song link (in Spotify: Share → Copy link, then tap **Paste link**). Add it.
 - [ ] On phone A, vote up phone B's song: the order changes on both phones and on the TV.
-- [ ] On both phones, tap **Skip?**. With 2 active guests, 2 votes are needed, and the next song starts.
+- [ ] On both phones, tap **Skip**. With 2 active guests, 2 votes are needed, and the next song starts.
 - [ ] Android: open the guest page in Chrome → menu → **Add to Home screen**. In Spotify, Share → **Jukebox** should then open the add screen with the song.
 
 ## 5. Host screen (2 minutes)
 
-- [ ] On your phone, open `/host` and enter your PIN (the `HOST_PIN` you set on Render). Check that all three status dots are green.
+- [ ] On your phone, open `/host` and enter your PIN (the `HOST_PIN` you set on Render). Check that all three status dots are lit.
 - [ ] Try **Pause** then **Play**, and move the volume slider.
-- [ ] Switch the TV mode to **Lyrics only**, then back to **Video + lyrics**. Pick a lyrics size that reads well from the couch.
-- [ ] **Calibrate timing** with the real speakers on: during a song with clear vocals, watch the TV. If both the lyrics and the video run ahead of what you hear, tap **More** on *Speaker delay* (0.25 s per tap) until they line up; Bluetooth speakers and soundbars usually need 0.25–0.5 s. Then, only if one of them is still off, nudge *Lyrics timing* or *Video timing* on its own. Tapping a middle value resets it.
-- [ ] Tap **Show fallback QR on TV** (your collaborative playlist is pre-filled), check the TV, then tap **Hide fallback QR**.
+- [ ] Under **TV**, switch the screen to **Lyrics only**, then back to **Video and lyrics**. Pick a lyrics size that reads well from the couch.
+- [ ] **Calibrate timing** with the real speakers on: during a song with clear vocals, watch the TV. If both the lyrics and the video run ahead of what you hear, tap **More** on *Speaker delay* (0.25 s per tap) until they line up; Bluetooth speakers and soundbars usually need 0.25–0.5 s. Then, only if one of them is still off, nudge *Lyrics* or *Video* on its own.
+- [ ] Under **TV → Backup plan**, tap **Show the backup code on the TV** (your collaborative playlist is pre-filled), check the TV, then hide it again.
 
 ## 6. Resilience spot-check (1 minute, optional)
 
-- [ ] Close the agent window. The TV shows "Reconnecting…" while the current song keeps playing. Start the agent again, and everything resumes.
+- [ ] Close the agent window. The TV says the player is reconnecting while the current song keeps playing. Start the agent again, and everything resumes.
 
 ## On the night
 
-- If something goes really wrong: on `/host`, tap **Show fallback QR on TV**. Guests add songs to your collaborative YouTube Music playlist, and you play that playlist in Pear directly.
+- If something goes really wrong: on `/host`, under **TV → Backup plan**, tap **Show the backup code on the TV**. Guests add songs to your collaborative YouTube Music playlist, and you play that playlist in Pear directly.
 - If the music stopped: check that Pear is open, then look at the `/host` status dots. The agent restarts itself. Its log is `%LOCALAPPDATA%\PartyJukebox\agent-state\agent.log` (paste that into the File Explorer address bar).
 - Announcements ("Dinner's ready!") go out from `/host`.
 - Run `.venv\Scripts\python sim\party_sim.py` any time to re-run the 3-hour simulated party (about 8 minutes).

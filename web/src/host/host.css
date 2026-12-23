@@ -25,7 +25,7 @@
   font-weight: 700;
   color: var(--gold);
   text-decoration: underline;
-  text-decoration-color: rgba(242, 193, 78, 0.45);
+  text-decoration-color: var(--gold-line);
   text-underline-offset: 4px;
 }
 .h-dim {
@@ -134,7 +134,7 @@
   background: var(--pine);
 }
 .h-card.h-alert {
-  background: #4c1d18;
+  background: var(--wine);
 }
 .h-card h2 {
   font: 400 1.1875rem/1.2 var(--serif);
@@ -240,7 +240,7 @@
   min-height: 44px;
   padding: 0 12px;
   border-radius: var(--r-xs);
-  background: rgba(233, 240, 234, 0.11);
+  background: var(--felt);
   font-weight: 600;
   font-size: var(--t-sm);
   transition: transform var(--press) ease-out, background-color var(--quick);
@@ -267,7 +267,7 @@
   min-height: 46px;
   padding: 0 8px;
   border-radius: var(--r-xs);
-  background: rgba(233, 240, 234, 0.09);
+  background: var(--felt);
   font-weight: 600;
   transition: transform var(--press) ease-out, background-color var(--quick);
 }
@@ -372,8 +372,8 @@
   animation: h-rise 320ms var(--ease);
 }
 .h-toast.bad {
-  background: #ffd9d3;
-  color: #55140c;
+  background: var(--alert);
+  color: var(--alert-ink);
 }
 @keyframes h-rise {
   from {
@@ -410,7 +410,7 @@
 @media (hover: hover) {
   .h-act:hover:not(:disabled):not(.armed),
   .h-choice button:hover:not(.on) {
-    background: rgba(233, 240, 234, 0.19);
+    background: var(--felt-2);
   }
   .h-tabs button:hover:not(.on) {
     color: var(--frost);

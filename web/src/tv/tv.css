@@ -67,13 +67,13 @@
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, rgba(11, 31, 23, 0.86) 0%, rgba(11, 31, 23, 0.55) 40%, rgba(11, 31, 23, 0.4) 62%, rgba(11, 31, 23, 0.85) 100%),
+    linear-gradient(90deg, var(--shade) 0%, rgba(11, 31, 23, 0.55) 40%, rgba(11, 31, 23, 0.4) 62%, var(--shade) 100%),
     linear-gradient(0deg, rgba(11, 31, 23, 0.9) 0%, transparent 35%);
 }
 .tv.mode-video .tv-scrim {
   background:
     linear-gradient(90deg, transparent 60%, rgba(11, 31, 23, 0.8) 100%),
-    linear-gradient(0deg, rgba(11, 31, 23, 0.85) 0%, transparent 30%);
+    linear-gradient(0deg, var(--shade) 0%, transparent 30%);
 }
 .tv .garland {
   --gh: 7vh;
@@ -127,7 +127,7 @@
   color: var(--gold);
 }
 .tv-line.cur span {
-  color: rgba(242, 193, 78, 0.45);
+  color: var(--gold-line);
   transition: color 0.18s linear;
 }
 .tv-line.cur span.sung {
@@ -203,7 +203,7 @@
   border-radius: 0.5vh;
   overflow: hidden;
   background: #fff;
-  box-shadow: 0 1vh 3vh rgba(3, 12, 8, 0.5);
+  box-shadow: 0 1vh 3vh var(--dark);
 }
 .tv-qr svg {
   width: 100%;
@@ -250,7 +250,7 @@
   min-height: 8.6vh;
   gap: 1.3vh;
   padding: 1.1vh 1.6vh 1.1vh 1.2vh;
-  box-shadow: 0 0.4vh 1.2vh rgba(3, 12, 8, 0.45);
+  box-shadow: 0 0.4vh 1.2vh var(--dark);
 }
 .tv .strip::after {
   inset: 0.45vh;
@@ -327,7 +327,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-shadow: 0 0.2vh 2vh rgba(0, 0, 0, 0.5);
+  text-shadow: 0 0.2vh 2vh var(--dark);
 }
 .tv-np-artist {
   display: flex;
@@ -358,7 +358,7 @@
   flex: 1;
   height: 0.7vh;
   border-radius: 1vh;
-  background: rgba(233, 240, 234, 0.24);
+  background: var(--felt-2);
   overflow: hidden;
 }
 .tv-bar i {
@@ -397,7 +397,7 @@
   border-radius: 0.8vh;
   overflow: hidden;
   padding: 1vh;
-  box-shadow: 0 2vh 6vh rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2vh 6vh var(--dark);
 }
 .tv-info-qr svg {
   width: 100%;
@@ -452,7 +452,7 @@
   color: var(--pine);
   font-size: 2.2vh;
   line-height: 1.2;
-  box-shadow: 0 2vh 5vh rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2vh 5vh var(--dark);
   animation: toast-in 0.6s var(--ease);
 }
 .tv-toast > div {
@@ -498,11 +498,11 @@
   font: 400 3.6vh/1.15 var(--serif);
   text-align: center;
   text-wrap: balance;
-  background: #b53c33;
+  background: var(--red-deep);
   color: #fff;
   padding: 1.3vh 2.8vh 1.5vh;
   border-radius: 0.4vh;
-  box-shadow: 0 2vh 5vh rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2vh 5vh var(--dark);
   animation: np-in 0.7s var(--ease);
 }
 .tv.mode-info .tv-announce {
@@ -519,7 +519,7 @@
   font-weight: 700;
   padding: 0.6vh 1.8vh;
   border-radius: 0.4vh;
-  background: #b53c33;
+  background: var(--red-deep);
   color: #fff;
 }
 .tv-fallback {
@@ -550,7 +550,7 @@
   padding: 1vh;
   border-radius: 0.8vh;
   overflow: hidden;
-  box-shadow: 0 2vh 6vh rgba(0, 0, 0, 0.5);
+  box-shadow: 0 2vh 6vh var(--dark);
 }
 .tv-fallback-qr svg {
   width: 100%;
@@ -621,7 +621,7 @@
   border-radius: 0.6vh;
   background: var(--paper);
   color: var(--ink);
-  box-shadow: 0 3vh 8vh rgba(0, 0, 0, 0.5);
+  box-shadow: 0 3vh 8vh var(--dark);
   animation: spot-strip 5.2s both;
 }
 .tv-spot-strip::after {
@@ -718,7 +718,7 @@
   font-size: 2.2vh;
   font-weight: 700;
   color: var(--frost);
-  background: rgba(11, 31, 23, 0.85);
+  background: var(--shade);
   padding: 0.2vh 1vh;
   border-radius: 0.4vh;
 }
