@@ -159,6 +159,7 @@ class Party:
         self.hub = Hub(self.render)
         self.conductor = Conductor(self.engine, self.link, self.resolver, lyrics or None, self.hub.notify,
                                    emit=self.hub.send, preload_seconds=cfg.preload_seconds, clock=clock)
+        self.home: set[str] = set()  # addresses of the party PC and of hosts who signed in
         self.had_agent = False  # has any agent connected since this process started?
         self.tasks: list[asyncio.Task] = []
         self.last_snapshot_version = -1
@@ -203,12 +204,16 @@ class Party:
                 await asyncio.sleep(10 * (attempt + 1))
 
     async def _snapshot_loop(self) -> None:
-        """Back up the whole party to the home agent (Render free has no disk)."""
+        """Back up the whole party to the home agent (Render free has no disk). A guest who was told "Added"
+        must not lose the song to a restart, so those go out at once; votes come in floods and wait up to 3 s."""
+        tick = 0
         while True:
-            await asyncio.sleep(3)
+            await asyncio.sleep(0.25)
+            tick += 1
             try:
                 version = self.engine.version  # read before sending: a change made mid-send is still unsaved
-                if self.link.connected and version != self.last_snapshot_version:
+                due = tick % 12 == 0 or self.engine.save_version > self.last_snapshot_version
+                if due and self.link.connected and version != self.last_snapshot_version:
                     snap = self.engine.snapshot()
                     f = snap.get("filler") or {}
                     tracks = f.get("tracks") or []
@@ -524,12 +529,15 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     @app.post("/api/host/login")
     async def host_login(body: PinBody, request: Request):
         limit(request, "pin")
-        # Guessing from many addresses at once shares one allowance (it only counts wrong PINs).
-        if not party.limiter.has("pin_wrong", "all", *LIMITS["pin_wrong"]):
+        # Guessing from many addresses at once shares one allowance (it only counts wrong PINs). Strangers
+        # using it up must not lock the host out, so the party's own address, and any that got in, are exempt.
+        ip = client_ip(request, cfg.on_render)
+        if ip not in party.home and not party.limiter.has("pin_wrong", "all", *LIMITS["pin_wrong"]):
             raise HTTPException(429, {"code": "slow_down", "message": "Too many wrong PINs. Wait a minute and try again."})
         if not hmac.compare_digest(body.pin.strip().lower().encode(), cfg.host_pin.strip().lower().encode()):
             party.limiter.allow("pin_wrong", "all", *LIMITS["pin_wrong"])
             raise HTTPException(401, {"code": "bad_pin", "message": "That's not the PIN."})
+        party.home.add(ip)
         return {"token": party.make_host_token()}
 
     @app.post("/api/host/player")
@@ -594,20 +602,19 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     @app.post("/api/host/fallback")
     async def host_fallback(body: FallbackBody, authorization: str | None = Header(default=None)):
         host(authorization)
+        url = E.fallback_url
         if body.url is not None:
-            E.fallback_url = body.url.strip()
-        if body.show and not E.fallback_url:
+            url = body.url.strip()
+        if body.show and not url:
             raise HTTPException(400, {"code": "no_url", "message": "Paste your collaborative playlist link first."})
-        E.show_fallback = body.show
-        E._changed()
+        E.set_fallback(body.show, url)
         party.hub.notify()
         return {"ok": True}
 
     @app.post("/api/host/announce")
     async def host_announce(body: AnnounceBody, authorization: str | None = Header(default=None)):
         host(authorization)
-        E.announcement = body.text.strip()
-        E._changed()
+        E.announce(body.text)
         party.hub.notify()
         return {"ok": True}
 
@@ -707,6 +714,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             await ws.close(code=4400)
             return
+        party.home.add(client_ip(ws, cfg.on_render))
         await party.link.attach(ws, hello)
         party.last_hint = None  # resend the offline hint to the new connection
         party.last_filler_sig = None  # and the full filler with the next snapshot

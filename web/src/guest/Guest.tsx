@@ -42,7 +42,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   // The server doesn't know us (it restarted, say). Quietly ask for the same identity back, so our songs
   // are still ours once the party is restored. Only a real refusal sends people back to the name page.
   const rejoining = useRef(false);
-  const { refresh } = live;
+  const { refresh, send } = live;
   const rejoin = useCallback(async () => {
     if (rejoining.current) return;
     rejoining.current = true;
@@ -50,6 +50,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
       const g = await api<GuestIdentity>("/api/join", { body: { name: me.name, guest_id: me.guest_id }, retry: true });
       saveGuest(g);
       setMe(g);
+      send({ type: "auth", guest_id: g.guest_id }); // same id, so the open socket stays: it has to be told
       refresh();
     } catch (e) {
       if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
@@ -59,7 +60,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
     } finally {
       setTimeout(() => (rejoining.current = false), 3000);
     }
-  }, [me, setMe, refresh]);
+  }, [me, setMe, refresh, send]);
   useEffect(() => {
     if (st && st.me === null) void rejoin();
   }, [st, rejoin]);

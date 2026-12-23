@@ -20,7 +20,8 @@ export function useFlip(list: RefObject<HTMLElement | null>, order: string, dura
       width.current = box.offsetWidth;
       for (const el of Array.from(box.querySelectorAll<HTMLElement>("[data-flip]"))) {
         const id = el.dataset.flip!;
-        const top = el.offsetTop;
+        // Measured inside the list: what offsetTop counts from changes while an ancestor is animated.
+        const top = el.offsetTop - (el.offsetParent === box ? 0 : box.offsetTop);
         now.set(id, top);
         const before = last.current.get(id);
         if (resized || calm() || !el.animate) continue;

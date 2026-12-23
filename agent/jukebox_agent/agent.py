@@ -16,6 +16,7 @@ import logging
 import os
 import random
 import sys
+import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -56,8 +57,11 @@ class Agent:
         self._send_lock = asyncio.Lock()
         self._stop = asyncio.Event()
         self.hints: list[dict[str, Any]] = []  # what to play next, in order, if the cloud goes away
-        self._queued_alone: list[str] = []  # songs we handed the player ourselves during an outage
-        self._played_alone: list[str] = []  # the ones of those that started
+        self.clock = time.monotonic
+        self._heard = 0.0  # when the server last said anything
+        self._started: list[tuple[float, str]] = []  # every song that started, and when
+        self._tried: dict[str, int] = {}  # songs we queued during an outage, or that failed: how often
+        self._lined_up_during: str | None = None  # the song that was on when we queued the next one
         self._tasks: set[asyncio.Task] = set()
         self._filler: dict[str, Any] | None = None
 
@@ -68,6 +72,8 @@ class Agent:
     # ---------------------------------------------------------------- I/O
     async def emit(self, msg: dict[str, Any]) -> None:
         """Called by the player for every event; forwarded if the server is connected."""
+        if msg.get("type") == "track" and (not self._started or self._started[-1][1] != msg["video_id"]):
+            self._started = [*self._started[-49:], (self.clock(), msg["video_id"])]
         ws = self.ws
         if ws is None:
             return
@@ -76,6 +82,17 @@ class Agent:
                 await ws.send(json.dumps(msg))
         except Exception:  # noqa: BLE001 - connection loop will notice and reconnect
             pass
+
+    def heard_from_server(self) -> None:
+        self._heard = self.clock()
+        self._tried.clear()
+        self._lined_up_during = None
+
+    def played_unreported(self, now_id: str | None = None) -> list[str]:
+        """Songs that started after we last heard from the server, so it may not know (a dead line takes up to
+        50 s to notice). Reported at every hello until the server answers. The current song is announced
+        separately. A few seconds of overlap do no harm: the server ignores songs that aren't waiting."""
+        return [v for at, v in self._started if at > self._heard - 5 and v != now_id]
 
     def load_snapshot(self) -> dict[str, Any] | None:
         try:
@@ -118,30 +135,36 @@ class Agent:
         """While the cloud is unreachable, queue the next song ourselves as each one is about to end.
 
         The server keeps us told what should play next (``next_hint``: the next dozen, in order), so the music
-        never stops and YouTube's autoplay never takes over, even if the internet is out for a while. Which
-        ones we played is reported when we reconnect, so nothing plays twice.
+        never stops and YouTube's autoplay never takes over, even if the internet is out for a while. What
+        played is reported when we reconnect, so nothing plays twice.
         """
         while True:
             await asyncio.sleep(1)
             try:
                 cur = self.player.current()
-                if cur and cur["video_id"] in self._queued_alone and cur["video_id"] not in self._played_alone:
-                    self._played_alone.append(cur["video_id"])
                 if self.server_connected or not self.player.connected:
                     continue
                 if not cur or not cur.get("is_playing") or not cur.get("duration"):
                     continue
-                if self._queued_alone and self._queued_alone[-1] not in (cur["video_id"], *self._played_alone):
+                if self._lined_up_during == cur["video_id"]:
                     continue  # ours is lined up already
-                hint = next((h for h in self.hints if h["video_id"] != cur["video_id"]
-                             and h["video_id"] not in self._queued_alone), None)
+                done = {cur["video_id"], *self.played_unreported()}
+                hint = next((h for h in self.hints if h["video_id"] not in done
+                             and self._tried.get(h["video_id"], 0) < 3), None)
                 if not hint:
                     continue
                 lead = 12 * max(1.0, getattr(self.player, "speed", 1.0) / 6)  # mock players run fast
                 if cur["duration"] - cur["position"] <= lead:
                     log.warning("cloud unreachable: queueing %s myself", hint.get("title"))
-                    await self.player.queue_next(**{k: hint.get(k) for k in ("video_id", "title", "artist", "duration", "thumbnail")})
-                    self._queued_alone.append(hint["video_id"])
+                    vid = hint["video_id"]
+                    try:
+                        await self.player.queue_next(**{k: hint.get(k) for k in ("video_id", "title", "artist", "duration", "thumbnail")})
+                    except PlayerError as e:
+                        # it can't play here: on to the next one. A hiccup gets a few more goes.
+                        self._tried[vid] = 3 if "unplayable" in str(e) else self._tried.get(vid, 0) + 1
+                        raise
+                    self._tried[vid] = 3
+                    self._lined_up_during = cur["video_id"]
             except Exception as e:  # noqa: BLE001
                 log.warning("autopilot failed: %r", e)
 
@@ -168,10 +191,8 @@ class Agent:
                     hello = {"type": "hello", "agent_version": VERSION, "player": self.player.name,
                              "player_connected": self.player.connected, "catalog": self.catalog is not None,
                              "snapshot": self.load_snapshot(),
-                             # finished while we were on our own (the current song is announced below)
-                             "played_offline": [v for v in self._played_alone if v != now_id]}
+                             "played_offline": self.played_unreported(now_id)}
                     await ws.send(json.dumps(hello))
-                    self._queued_alone, self._played_alone = [], []
                     self.ws = ws
                     self.server_connected = True
                     backoff = 1.0
@@ -179,6 +200,7 @@ class Agent:
                     if cur and self.player.connected:
                         await self.emit(cur)
                     async for raw in ws:
+                        self.heard_from_server()
                         t = asyncio.create_task(self._handle(json.loads(raw)))
                         self._tasks.add(t)  # asyncio only keeps weak references
                         t.add_done_callback(self._tasks.discard)

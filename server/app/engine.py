@@ -136,6 +136,8 @@ class PartyEngine:
         self.show_fallback: bool = False
         self.announcement: str = ""
         self.version = 0  # bumps on every state change; used by clients and snapshots
+        self.host_set: set[str] = set()  # what the host changed since we started: see recover()
+        self.save_version = 0  # the last change worth backing up right away: anything but a vote
 
     # ------------------------------------------------------------------ guests
     def touch(self, guest_id: str) -> Guest:
@@ -263,7 +265,7 @@ class PartyEngine:
             item.up.add(g.id)
         elif value < 0:
             item.down.add(g.id)
-        self._changed()
+        self._changed(save_now=False)
         return item
 
     def ordered_queue(self) -> list[QueueItem]:
@@ -310,7 +312,7 @@ class PartyEngine:
             self.skip_votes.add(g.id)
         else:
             self.skip_votes.discard(g.id)
-        self._changed()
+        self._changed(save_now=False)
         active = self.active_guest_ids()
         votes = len(self.skip_votes & active)
         return votes >= self.skip_needed()
@@ -328,6 +330,7 @@ class PartyEngine:
         if not g:
             raise RuleError("unknown_guest", "No such guest.")
         g.muted = muted
+        self.host_set.add(f"muted:{guest_id}")
         self._changed()
 
     def set_banned(self, guest_id: str, banned: bool) -> None:
@@ -335,6 +338,7 @@ class PartyEngine:
         if not g:
             raise RuleError("unknown_guest", "No such guest.")
         g.banned = banned
+        self.host_set.add(f"banned:{guest_id}")
         if banned:
             for q in list(self.queue.values()):
                 if q.guest_id == guest_id:
@@ -347,6 +351,20 @@ class PartyEngine:
 
     def update_rules(self, patch: dict[str, Any]) -> None:
         self.rules.update(patch)
+        self.host_set.update(f"rule:{k}" for k in patch)
+        self._changed()
+
+    def announce(self, text: str) -> None:
+        self.announcement = text.strip()
+        self.host_set.add("announcement")
+        self._changed()
+
+    def set_fallback(self, show: bool, url: str | None = None) -> None:
+        """The backup plan: a QR code on the TV for a shared playlist."""
+        if url is not None:
+            self.fallback_url = url.strip()
+        self.show_fallback = show
+        self.host_set.add("fallback")
         self._changed()
 
     # ----------------------------------------------------- player hand-offs
@@ -577,8 +595,10 @@ class PartyEngine:
         return None
 
     # ------------------------------------------------------- snapshots
-    def _changed(self) -> None:
+    def _changed(self, save_now: bool = True) -> None:
         self.version += 1
+        if save_now:
+            self.save_version = self.version
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -622,7 +642,7 @@ class PartyEngine:
         self.version = int(snap.get("version", 0)) + 1
 
     def recover(self, snap: dict[str, Any]) -> None:
-        """Take over a backup after a restart, keeping what phones that got here first already did."""
+        """Take over a backup after a restart, keeping what phones and the host already did since."""
         old = PartyEngine(clock=self.clock)
         old.restore(snap)  # on the side: a broken backup must not leave us half restored
         for g in self.guests.values():
@@ -635,9 +655,20 @@ class PartyEngine:
         for q in self._all_pending():
             if q.track.video_id not in have:
                 old.queue[q.id] = q
-        if not old.filler.tracks:
-            old.filler = self.filler
-        if not old.fallback_url:
+        mine = self.host_set
+        old.rules.update({k: v for k, v in self.rules.to_dict().items() if f"rule:{k}" in mine})
+        if "announcement" in mine:
+            old.announcement = self.announcement
+        if "fallback" in mine:
+            old.show_fallback = self.show_fallback
+        if "fallback" in mine or not old.fallback_url:
             old.fallback_url = self.fallback_url
-        old.version = max(old.version, self.version) + 1
+        if "filler" in mine or not old.filler.tracks:
+            old.filler = self.filler
+        for g in self.guests.values():
+            if f"muted:{g.id}" in mine:
+                old.guests[g.id].muted = g.muted
+            if f"banned:{g.id}" in mine:
+                old.set_banned(g.id, g.banned)  # takes their restored songs and votes out too
+        old.version = old.save_version = max(old.version, self.version) + 1
         self.__dict__.update(old.__dict__)

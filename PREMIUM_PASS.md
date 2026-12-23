@@ -41,6 +41,15 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B14 | P2 | tests | Teardown races uvicorn's own socket close | Drain the agent first | fixed |
 | B15 | P3 | `engine.take_next` | Works out recently played songs for the filler and never uses them | Skip filler songs a guest just had | fixed |
 | B16 | P3 | several | Dead code, vote flicker, tasks without references, limiter never tidied | Clean up | fixed |
+| B17 | P1 | `main.py` snapshot loop | Found by the simulation: backups ran every 3 s, so a song confirmed as "Added" just before a restart was forgotten | Everything but votes is backed up within a quarter second | fixed |
+| B18 | P1 | `Guest.tsx` rejoin | A phone back before the party PC rejoins, but its open socket is never told: "My songs" empties and it asks to join again every 3 s | Say who we are on the open socket | fixed |
+| B19 | P1 | agent autopilot | In an internet outage, one song that can't play stops all the ones after it | Move on to the next; a hiccup gets three goes | fixed |
+| B20 | P2 | agent | Songs that started while the line was dead but not yet noticed, or whose report got lost, play twice | Report every start since the server was last heard, until it answers | fixed |
+| B21 | P2 | `engine.recover` | What the host changed between a restart and the party PC coming back was undone | Remember what the host touched, and keep it | fixed |
+| B22 | P2 | `Add.tsx` | A link shared from another app is lost if the server is slow to answer | Keep it until it has been looked up | fixed |
+| B23 | P2 | `conductor.player_cmd` | A Play that times out but works leaves the party marked as paused: nothing follows the song | Only a failed Pause is rolled back | fixed |
+| B24 | P2 | `motion.ts` | The first reorder after opening the queue threw every row 175 px off | Measure rows inside the list | fixed |
+| S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |
 | S02 | P1 | `main.py` add | A phone can name any YouTube video for the TV to play (`video_hint`) | The server remembers its own hints; the client's is ignored | fixed |
 | S03 | P1 | `main.py` | Guest id `host` is guessable once the host adds a song: anyone can act as the host's guest | Reserve it | fixed |
@@ -57,7 +66,6 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | U04 | P2 | all | Fonts come from Google at runtime (slow, breaks offline) | Bundle them | fixed |
 | U05 | P2 | several | Browser `prompt()` and `confirm()`; emoji and unicode glyphs as icons | In-page controls, drawn icons | fixed |
 | U06 | P2 | guest | Vote buttons 40 px, some links under 44 px | 44 px minimum | fixed |
-
 | U07 | P2 | TV | The song change ran at 24 fps on integrated graphics: a full-screen blur was recomputed on every frame of the cross-fade | Paint the blurred art once on a small canvas (112 fps or more) | fixed |
 | U08 | P2 | TV | A long announcement covered the QR code, and slid in diagonally | Keep it over the lyrics; no transform clash | fixed |
 | U09 | P3 | guest | The page jumped down 52 px when the first state arrived (CLS 0.048) | Loading shape matches the real header (CLS 0.001) | fixed |

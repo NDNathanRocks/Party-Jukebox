@@ -21,12 +21,10 @@ interface Props {
 }
 
 export function AddView({ st, say, onErr, onAdded }: Props) {
-  const [q, setQ] = useState(() => {
-    // shared from another app (Android share target)
-    const shared = session.get("jukebox.shared") ?? "";
-    session.set("jukebox.shared", null);
-    return shared;
-  });
+  // A link shared from another app (Android share target). It's kept until it has been looked up: with no
+  // connection this view can go away and come back.
+  const [shared] = useState(() => session.get("jukebox.shared") ?? "");
+  const [q, setQ] = useState(shared);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Found | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -40,6 +38,7 @@ export function AddView({ st, say, onErr, onAdded }: Props) {
   // never replace a newer one or fill a box that has been cleared.
   useEffect(() => {
     const text = q.trim();
+    if (q !== shared) session.set("jukebox.shared", null);
     setFailed(null);
     if (!text) {
       setRes(null);
@@ -60,6 +59,7 @@ export function AddView({ st, say, onErr, onAdded }: Props) {
             setRes({ kind: "results", results: d.results });
           }
           setBusy(false);
+          session.set("jukebox.shared", null);
         } catch (e) {
           if (ctl.signal.aborted) return;
           setRes(null);
@@ -74,7 +74,7 @@ export function AddView({ st, say, onErr, onAdded }: Props) {
       clearTimeout(t);
       ctl.abort();
     };
-  }, [q, again, onErr]);
+  }, [q, shared, again, onErr]);
 
   // If clipboard access is already granted (Android), offer a copied link without a tap.
   useEffect(() => {

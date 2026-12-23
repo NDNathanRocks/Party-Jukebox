@@ -63,6 +63,21 @@ async def test_restart_with_phones_back_before_the_agent_keeps_the_queue(rig):
         assert (await c.get("/api/state", headers=b)).json()["me"]["name"] == "Ben"
 
 
+async def test_a_song_added_just_before_a_restart_is_kept(rig):
+    """The guest was told "Added". Backups used to run every 3 seconds, so a restart could still forget the song."""
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "dancing queen")}, headers=a)
+        await wait_for(lambda: rig.player.cur is not None, msg="playing")
+        await wait_for(lambda: rig.party.last_snapshot_version == rig.party.engine.version, msg="backed up")
+        assert (await c.post("/api/add", json={"ref": await search_ref(c, a, "toxic")}, headers=a)).json()["ok"]
+        await asyncio.sleep(0.6)
+    await rig.stop_server()
+    await rig.start_server()
+    await wait_for(lambda: rig.party.conductor.ready, timeout=20, msg="agent back")
+    assert "Toxic" in {q.track.title for q in rig.party.engine._all_pending()}
+
+
 async def test_an_old_partys_backup_does_not_leak_into_a_running_one(rig):
     snap = rig.party.engine.snapshot()
     async with httpx.AsyncClient(base_url=rig.url) as c:
@@ -320,3 +335,10 @@ def test_caller_address_cannot_be_faked():
         (b"x-forwarded-for", b"6.6.6.6, 1.2.3.4"), (b"cf-connecting-ip", b"1.2.3.4")]})
     assert client_ip(c, on_render=True) == "1.2.3.4"
     assert client_ip(c, on_render=False) == "10.0.0.1"
+
+
+def test_one_home_counts_as_one_address():
+    from app.web import _network
+
+    assert _network("2001:db8:1:2:aaaa::1") == _network("2001:db8:1:2:bbbb::9") != _network("2001:db8:1:3::1")
+    assert _network("::ffff:1.2.3.4") == "1.2.3.4" != _network("::ffff:1.2.3.5")

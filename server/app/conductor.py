@@ -434,7 +434,8 @@ class Conductor:
         try:
             rep = await self._command(action, **args)
         except RuleError:
-            self.host_paused = before
+            if action == "pause":  # a "play" that timed out may still have worked, and a party that is wrongly
+                self.host_paused = before  # marked as paused gets no next song. The other way round is harmless.
             self.notify()
             raise
         if action == "volume":
@@ -515,6 +516,8 @@ class Conductor:
         random.shuffle(items)
         if self._filler_task:
             self._filler_task.cancel()
+        if not only_if_empty:
+            self.engine.host_set.add("filler")
         f = self.engine.filler
         f.name, f.source_url, f.index = res["name"], url, 0
         f.tracks = [Track.from_dict(i) for i in items if i.get("video_id")]

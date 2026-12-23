@@ -1,6 +1,7 @@
 """HTTP hardening: response headers, a request size cap, the caller's address and log redaction."""
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
 
@@ -85,8 +86,18 @@ def client_ip(conn: HTTPConnection, on_render: bool) -> str:
     if on_render:
         real = conn.headers.get("cf-connecting-ip") or conn.headers.get("x-forwarded-for", "").split(",")[-1]
         if real.strip():
-            return real.strip()
-    return conn.client.host if conn.client else "?"
+            return _network(real.strip())
+    return _network(conn.client.host) if conn.client else "?"
+
+
+def _network(ip: str) -> str:
+    """One home is one IPv4 address, but a whole /64 of IPv6 ones: treat both as one place."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    a = getattr(a, "ipv4_mapped", None) or a
+    return str(a) if a.version == 4 else str(ipaddress.ip_network((a, 64), strict=False))
 
 
 class Redact(logging.Filter):

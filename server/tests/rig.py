@@ -68,6 +68,10 @@ class Rig:
         self.agent.stop()
         await self.agent_task
 
+    async def agent_link_drops(self):
+        """The connection dies on the server's side; the agent finds out and reconnects by itself."""
+        await self.party.link.ws.close()
+
     @property
     def party(self):
         return self.app.state.party

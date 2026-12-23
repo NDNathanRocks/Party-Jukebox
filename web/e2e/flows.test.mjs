@@ -57,10 +57,70 @@ test("a server restart keeps the queue, the guests and whose song is whose", asy
   await kim.getByRole("button", { name: /^Add Valerie by/ }).click();
   await kim.locator(".strip", { hasText: "Valerie" }).getByText("you").waitFor();
   const had = (await titles(kim)).toSorted();
-  await kim.waitForTimeout(3500); // the backup goes to the party PC every 3 seconds
+  await kim.waitForTimeout(500); // "Added" means it survives: the backup follows at once
   await party.do("restart");
   await until("the party to come back", async () => (await titles(kim)).toSorted().join() === had.join(), 20_000);
   await kim.locator(".strip", { hasText: "Valerie" }).getByText("you").waitFor();
+});
+
+test("a phone that gets back before the party PC is still itself, and doesn't keep asking", async () => {
+  const max = await party.guest("Max");
+  let joins = 0;
+  max.on("request", (r) => r.url().endsWith("/api/join") && joins++);
+  await party.do("agent off");
+  await party.do("restart");
+  await until("Max to get back in", () => joins > 0, 15_000);
+  for (const name of ["Una", "Vic"]) {
+    await max.waitForTimeout(3300);
+    await party.guest(name); // news for everyone: Max's phone used to hear "who are you?" and ask again
+  }
+  await max.waitForTimeout(500);
+  assert.equal(joins, 1);
+  await party.do("agent on");
+  await until("the party to come back", async () => (await titles(max)).length > 3, 20_000);
+  await max.locator(".strip .key.up").last().click();
+  await until("Max's vote to stick", async () => (await max.locator(".strip .key.up.on").count()) === 1);
+});
+
+test("a vote moves only the songs that change places", async () => {
+  const ned = await party.guest("Ned");
+  await ned.waitForTimeout(500); // the page's own entrance is over
+  const song = (await titles(ned)).at(-1);
+  await ned.evaluate(() => {
+    window.jumps = [];
+    const look = () => {
+      for (const el of document.querySelectorAll("[data-flip]")) {
+        const y = new DOMMatrixReadOnly(getComputedStyle(el).transform).m42;
+        if (Math.abs(y) > 1) window.jumps.push([el.querySelector(".strip-title").textContent, y]);
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const first = (await titles(ned))[0];
+  await ned.locator(".strip", { hasText: song }).getByRole("button", { name: /Vote up/ }).click();
+  await until("the songs to glide", () => ned.evaluate(() => window.jumps.length > 3));
+  await ned.waitForTimeout(700);
+  const now = await titles(ned);
+  const jumps = await ned.evaluate(() => window.jumps);
+  if (now[0] === first) assert.ok(!jumps.some(([t]) => t === first), "the top song didn't change place, so it must not move");
+  const up = jumps.filter(([t]) => t === song);
+  assert.ok(up.length && up.every(([, y]) => y > 0), "the song that was voted up comes from below");
+});
+
+test("a link shared from another app survives a slow start", async () => {
+  const page = await party.open("/", { storage: {} });
+  await page.getByLabel("Your name").fill("Oli");
+  await page.getByRole("button", { name: "Join the party" }).click();
+  await page.getByRole("heading", { name: "Up next" }).waitFor();
+  let up = false;
+  await page.route("**/api/**", (r) => (up ? r.continue() : r.abort()));
+  await page.routeWebSocket(/\/ws/, (ws) => (up ? ws.connectToServer() : ws.close()));
+  await page.goto(party.url + "/share?text=" + encodeURIComponent("https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV"));
+  await page.getByRole("heading", { name: "Can't reach the jukebox" }).waitFor({ timeout: 12_000 });
+  up = true;
+  await page.getByRole("button", { name: "Try now" }).click();
+  await page.getByRole("heading", { name: "Fake Christmas Hits" }).waitFor();
 });
 
 test("the host signs in, runs the music and the TV, and is asked for the PIN again when signed out", async () => {
