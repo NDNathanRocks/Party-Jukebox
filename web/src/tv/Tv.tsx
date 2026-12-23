@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, fmtTime } from "../shared/api";
+import { api } from "../shared/api";
+import { fmtTime } from "../shared/logic";
 import { Garland } from "../shared/Garland";
 import { estPosition, useLive } from "../shared/live";
 import { Qr } from "../shared/Qr";
-import type { Media, PartyEvent, PosMsg, TvStatus } from "../shared/types";
+import type { Media, NowPlaying, PartyEvent, PosMsg, QueueItem, TvStatus } from "../shared/types";
+import { useFlip } from "../shared/motion";
+import { Art, Record } from "../shared/ui";
 import { Lyrics } from "./Lyrics";
 import { VideoLayer } from "./VideoLayer";
 import "./tv.css";
@@ -20,6 +23,7 @@ interface Floater {
   x: number; // % across the screen
 }
 
+const SPOTLIGHT_MS = 5200;
 const MAX_FLOATERS = 18; // a phone-mashing room must not bog the TV down
 
 export default function Tv() {
@@ -27,7 +31,7 @@ export default function Tv() {
   const [media, setMedia] = useState<Media | null>(null);
   const [joinUrl, setJoinUrl] = useState(location.origin);
   const [videoOn, setVideoOn] = useState(false);
-  const [pick, setPick] = useState<{ id: number; by: string; title: string } | null>(null);
+  const [pick, setPick] = useState<{ id: number; e: PartyEvent } | null>(null);
   const [floaters, setFloaters] = useState<Floater[]>([]);
   const [resync, setResync] = useState(0);
   const [videoStatus, setVideoStatus] = useState<TvStatus["video"]>("idle");
@@ -36,10 +40,10 @@ export default function Tv() {
 
   const onEvent = useCallback((e: PartyEvent) => {
     if (e.kind === "now_playing" && e.by) {
-      // "Ana's pick" for a few seconds when a guest's song starts
+      // a guest's song starts: their record gets the whole screen for a moment
       const id = Date.now();
-      setPick({ id, by: e.by, title: e.title });
-      setTimeout(() => setPick((p) => (p?.id === id ? null : p)), 6000);
+      setPick({ id, e });
+      setTimeout(() => setPick((p) => (p?.id === id ? null : p)), SPOTLIGHT_MS);
       return;
     }
     if (e.kind !== "added" && e.kind !== "unavailable") return;
@@ -69,7 +73,7 @@ export default function Tv() {
 
   useEffect(() => {
     if (st?.media) setMedia(st.media);
-  }, [st?.media?.video_id, st?.media?.ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [st?.media?.video_id, st?.media?.ready]); // eslint-disable-line react/exhaustive-deps
 
   useEffect(() => {
     api<{ public_url: string }>("/api/config").then((c) => c.public_url && setJoinUrl(c.public_url)).catch(() => {});
@@ -170,11 +174,11 @@ export default function Tv() {
   const sendStatus = live.send;
   useEffect(() => {
     if (live.connected && report.current) sendStatus({ type: "tv_status", ...report.current });
-  }, [np?.video_id, videoStatus, lyricsStatus, live.connected]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [np?.video_id, videoStatus, lyricsStatus, live.connected, sendStatus]);
   useEffect(() => {
     const t = setInterval(() => report.current && sendStatus({ type: "tv_status", ...report.current }), 15000);
     return () => clearInterval(t);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sendStatus]);
   const playerDown = st && !st.player.player;
 
   const enterFullscreen = () => {
@@ -191,7 +195,7 @@ export default function Tv() {
       <Garland count={26} twinkle height={70} />
 
       {mode === "info" ? (
-        <InfoMode joinUrl={joinUrl} upNext={upNext} np={np} />
+        <InfoMode joinUrl={joinUrl} upNext={upNext} np={np} playing={playing} />
       ) : (
         <>
           {showLyrics && (
@@ -208,29 +212,10 @@ export default function Tv() {
                 <span>{joinUrl.replace(/^https?:\/\//, "")}</span>
               </div>
             </div>
-            {upNext.length > 0 && (
-              <div className="tv-next">
-                <h2>Up next</h2>
-                <ol>
-                  {upNext.map((q) => (
-                    <li key={q.id}>
-                      <div className="art tv-next-art" style={{ backgroundImage: q.thumbnail ? `url(${q.thumbnail})` : undefined }} />
-                      <div className="tv-next-text">
-                        <div className="tv-next-title">{q.title}</div>
-                        <div className="tv-next-sub">
-                          {q.artist}
-                          {q.added_by ? ` · ${q.added_by}` : ""}
-                        </div>
-                      </div>
-                      {!q.locked && !q.filler && q.score !== 0 && <span className={`tv-score${q.score < 0 ? " neg" : ""}`}>{q.score > 0 ? `+${q.score}` : q.score}</span>}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )}
+            {upNext.length > 0 && <UpNext items={upNext} />}
           </aside>
 
-          <NowPlayingBar np={np} getPos={getPos} />
+          {st && <NowPlayingBar np={np} getPos={getPos} playing={playing} />}
         </>
       )}
 
@@ -238,9 +223,13 @@ export default function Tv() {
       {st?.announcement && <div className="tv-announce">{st.announcement}</div>}
 
       {pick && (
-        <div key={pick.id} className="tv-pick" aria-live="polite">
-          <span className="tv-pick-by">🎵 {pick.by}'s pick</span>
-          <span className="tv-pick-title">{pick.title}</span>
+        <div key={pick.id} className="tv-spot" role="status">
+          <Record id={String(pick.id)} src={pick.e.thumbnail ?? (np?.title === pick.e.title ? np.thumbnail : null)} spinning />
+          <div className="tv-spot-strip">
+            <p>{pick.e.by}'s pick</p>
+            <h2>{pick.e.title}</h2>
+            {pick.e.artist && <p>{pick.e.artist}</p>}
+          </div>
         </div>
       )}
 
@@ -256,7 +245,7 @@ export default function Tv() {
       <div className="tv-toasts" aria-live="polite">
         {toasts.map(({ id, e }) => (
           <div key={id} className="tv-toast">
-            <div className="art tv-toast-art" style={{ backgroundImage: e.thumbnail ? `url(${e.thumbnail})` : undefined }} />
+            <Art src={e.thumbnail} className="tv-toast-art" />
             {e.kind === "unavailable" ? (
               <div>
                 Not available on YouTube Music here, so it was taken out
@@ -272,7 +261,7 @@ export default function Tv() {
         ))}
       </div>
 
-      {(playerDown || !live.connected) && (
+      {st && (playerDown || !live.connected) && (
         <div className="tv-status">{!live.connected ? "Reconnecting to the jukebox…" : "Reconnecting to the music player…"}</div>
       )}
 
@@ -289,15 +278,50 @@ export default function Tv() {
       )}
 
       {!st && (
-        <div className="tv-boot">
-          <div className="spinner" />
+        <div className="tv-boot" role="status">
+          <Record id="boot" spinning={!live.struggling} />
+          <h1>Party Jukebox</h1>
+          <p>{live.struggling ? "Can't reach the jukebox. It may be waking up, so we keep trying." : "Warming up"}</p>
         </div>
       )}
     </div>
   );
 }
 
-function NowPlayingBar({ np, getPos }: { np: any; getPos: () => number }) {
+/** The next songs as title strips. Votes move them, and they visibly change places. */
+function UpNext({ items }: { items: QueueItem[] }) {
+  const list = useRef<HTMLOListElement>(null);
+  useFlip(list, items.map((q) => q.id).join(), 700);
+  return (
+    <div className="tv-next">
+      <h2>Up next</h2>
+      <ol className="strips" ref={list}>
+        {items.map((q) => (
+          <li key={q.id} data-flip={q.id} className={`strip${q.locked ? " lit" : ""}${q.filler ? " house" : ""}`}>
+            <span className="strip-art">
+              <Art src={q.thumbnail} />
+            </span>
+            <div className="strip-text">
+              <div className="strip-title">{q.title}</div>
+              <div className="strip-sub">
+                {q.added_by && <b>{q.added_by}</b>}
+                {q.added_by ? " · " : ""}
+                {q.artist}
+              </div>
+            </div>
+            {!q.locked && !q.filler && q.score !== 0 && (
+              <span key={q.score} className={`tv-score${q.score < 0 ? " neg" : ""}`}>
+                {q.score > 0 ? `+${q.score}` : q.score}
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function NowPlayingBar({ np, getPos, playing }: { np: NowPlaying | null; getPos: () => number; playing: boolean }) {
   // its own 1 Hz clock, so only this bar re-renders each second (not the whole TV)
   const [pos, setPos] = useState(0);
   useEffect(() => {
@@ -308,22 +332,27 @@ function NowPlayingBar({ np, getPos }: { np: any; getPos: () => number }) {
   }, [np, getPos]);
   if (!np)
     return (
-      <div className="tv-np idle">
-        <div className="tv-np-title">Scan the code to start the music</div>
+      <div className="tv-np">
+        <Record id="idle" spinning={false} />
+        <div className="tv-np-text">
+          <div className="tv-np-title">Scan the code to start the music</div>
+          <div className="tv-np-artist">Search for a song on your phone and it plays here.</div>
+        </div>
       </div>
     );
-  const pct = np.duration ? Math.min(100, (pos / np.duration) * 100) : 0;
   return (
     <div className="tv-np" key={np.video_id}>
-      <div className="art tv-np-art" style={{ backgroundImage: np.thumbnail ? `url(${np.thumbnail})` : undefined }} />
+      <Record id={np.video_id ?? np.title} src={np.thumbnail} spinning={playing} />
       <div className="tv-np-text">
         <div className="tv-np-title">{np.title}</div>
-        <div className="tv-np-artist">{np.artist}</div>
-        {np.added_by && <div className="tv-np-by">Added by {np.added_by}</div>}
+        <div className="tv-np-artist">
+          {np.artist}
+          {np.added_by && <b>{np.added_by}'s pick</b>}
+        </div>
         <div className="tv-np-progress">
           <span>{fmtTime(pos)}</span>
           <div className="tv-bar">
-            <i style={{ transform: `scaleX(${pct / 100})` }} />
+            <i style={{ transform: `scaleX(${np.duration ? Math.min(1, pos / np.duration) : 0})` }} />
           </div>
           <span>{fmtTime(np.duration)}</span>
         </div>
@@ -332,7 +361,7 @@ function NowPlayingBar({ np, getPos }: { np: any; getPos: () => number }) {
   );
 }
 
-function InfoMode({ joinUrl, upNext, np }: { joinUrl: string; upNext: any[]; np: any }) {
+function InfoMode({ joinUrl, upNext, np, playing }: { joinUrl: string; upNext: QueueItem[]; np: NowPlaying | null; playing: boolean }) {
   return (
     <div className="tv-info">
       <div className="tv-info-join">
@@ -343,36 +372,17 @@ function InfoMode({ joinUrl, upNext, np }: { joinUrl: string; upNext: any[]; np:
       <div className="tv-info-queue">
         {np && (
           <div className="tv-info-now">
-            <div className="art" style={{ backgroundImage: np.thumbnail ? `url(${np.thumbnail})` : undefined }} />
+            <Record id={np.video_id ?? np.title} src={np.thumbnail} spinning={playing} />
             <div>
-              <small>Now playing</small>
               <div className="tv-np-title">{np.title}</div>
               <div className="tv-np-artist">
                 {np.artist}
-                {np.added_by ? ` · added by ${np.added_by}` : ""}
+                {np.added_by && <b>{np.added_by}'s pick</b>}
               </div>
             </div>
           </div>
         )}
-        <h2>Up next</h2>
-        {upNext.length ? (
-          <ol>
-            {upNext.map((q, i) => (
-              <li key={q.id}>
-                <span className="tv-info-n">{i + 1}</span>
-                <div>
-                  <div className="tv-next-title">{q.title}</div>
-                  <div className="tv-next-sub">
-                    {q.artist}
-                    {q.added_by ? ` · ${q.added_by}` : ""}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="tv-info-empty">Nothing queued yet. Be the first!</p>
-        )}
+        {upNext.length ? <UpNext items={upNext} /> : <p className="tv-info-empty">No requests waiting. Be the first!</p>}
       </div>
     </div>
   );

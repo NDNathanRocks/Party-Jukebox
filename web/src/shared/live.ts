@@ -1,7 +1,8 @@
 // Live party state over WebSocket, with automatic reconnect, clock sync and a
 // polling fallback so a phone on a flaky signal never shows a dead page.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, wsUrl } from "./api";
+import { positionAt } from "./logic";
 import type { PartyEvent, PartyState, PosMsg, Media } from "./types";
 
 export interface LiveOptions {
@@ -13,15 +14,21 @@ export interface LiveOptions {
   onMedia?: (m: Media) => void;
   /** any other message from the server (reactions, re-sync) */
   onMessage?: (m: any) => void;
+  /** the server refused our login (host only) */
+  onRefused?: () => void;
   enabled?: boolean;
 }
 
 export interface Live {
   state: PartyState | null;
   connected: boolean;
+  /** can't get through: time to say so on screen */
+  struggling: boolean;
   /** server clock offset in seconds: serverNow ~= Date.now()/1000 + offset */
   offset: number;
   refresh: () => void;
+  /** try again right now instead of waiting for the next automatic attempt */
+  retry: () => void;
   /** send a message up the socket (dropped while it's down) */
   send: (m: unknown) => void;
 }
@@ -33,10 +40,14 @@ export function serverNow(offset: number) {
 export function useLive(opts: LiveOptions): Live {
   const [state, setState] = useState<PartyState | null>(null);
   const [connected, setConnected] = useState(false);
+  const [struggling, setStruggling] = useState(false);
   const [offset, setOffset] = useState(0);
   const cbs = useRef(opts);
-  cbs.current = opts;
+  useEffect(() => {
+    cbs.current = opts;
+  });
   const refreshRef = useRef<() => void>(() => {});
+  const retryRef = useRef<() => void>(() => {});
   const sendRef = useRef<(m: unknown) => void>(() => {});
   const { role, guestId, token, enabled = true } = opts;
 
@@ -45,17 +56,19 @@ export function useLive(opts: LiveOptions): Live {
     let ws: WebSocket | null = null;
     let closed = false;
     let retry = 0;
-    let pingTimer: number | undefined;
-    let pollTimer: number | undefined;
     let reconnectTimer: number | undefined;
     let lastMsg = Date.now();
+    let gotState = false;
     const offsets: number[] = [];
 
     const poll = async () => {
       if (role !== "guest") return;
       try {
         const st = await api<PartyState>("/api/state");
+        if (closed) return;
+        gotState = true;
         setState(st);
+        setStruggling(false);
       } catch {
         /* keep last state */
       }
@@ -78,13 +91,10 @@ export function useLive(opts: LiveOptions): Live {
         }
       }
       clearTimeout(reconnectTimer);
-      const q = new URLSearchParams({ role });
-      if (guestId) q.set("guest_id", guestId);
-      if (token) q.set("token", token);
-      ws = new WebSocket(wsUrl(`/ws?${q}`));
+      ws = new WebSocket(wsUrl(`/ws?role=${role}`));
       ws.onopen = () => {
-        retry = 0;
-        setConnected(true);
+        // who we are goes in the first message, not the address: addresses end up in server logs
+        if (role !== "tv") ws?.send(JSON.stringify({ type: "auth", guest_id: guestId, token }));
         lastMsg = Date.now();
         sendPing();
       };
@@ -96,8 +106,13 @@ export function useLive(opts: LiveOptions): Live {
         } catch {
           return;
         }
-        if (m.type === "state") setState(m.state);
-        else if (m.type === "event") cbs.current.onEvent?.(m);
+        if (m.type === "state") {
+          retry = 0;
+          gotState = true;
+          setConnected(true);
+          setStruggling(false);
+          setState(m.state);
+        } else if (m.type === "event") cbs.current.onEvent?.(m);
         else if (m.type === "pos") cbs.current.onPos?.(m);
         else if (m.type === "media") cbs.current.onMedia?.(m.media);
         else if (m.type !== "pong") cbs.current.onMessage?.(m);
@@ -115,8 +130,12 @@ export function useLive(opts: LiveOptions): Live {
         if (ws !== me) return;
         setConnected(false);
         if (closed) return;
-        if (ev.code === 4401) return; // auth problem: caller handles
+        if (ev.code === 4401) {
+          cbs.current.onRefused?.();
+          return;
+        }
         retry = Math.min(retry + 1, 6);
+        if (retry > 1) setStruggling(true);
         reconnectTimer = window.setTimeout(connect, Math.min(1000 * 2 ** (retry - 1), 15000) + Math.random() * 500);
       };
       ws.onerror = () => me.close();
@@ -126,22 +145,37 @@ export function useLive(opts: LiveOptions): Live {
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping", t: Date.now() / 1000 }));
     };
 
+    const connectNow = () => {
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+      retry = 0;
+      connect();
+    };
+    retryRef.current = () => {
+      connectNow();
+      poll();
+    };
+    // The phone knows its signal is gone long before the socket notices.
+    const lost = () => {
+      setConnected(false);
+      connect();
+    };
+    window.addEventListener("online", lost);
+    window.addEventListener("offline", lost);
+    const slow = window.setTimeout(() => !gotState && setStruggling(true), 8000);
+
     connect();
-    pingTimer = window.setInterval(() => {
+    const pingTimer = window.setInterval(() => {
       sendPing();
       // a half-open socket on a phone can look alive; force a reconnect if silent
-      if (ws?.readyState === WebSocket.OPEN && Date.now() - lastMsg > 45000) ws.close();
+      if (ws?.readyState === WebSocket.OPEN && Date.now() - lastMsg > 45000) lost();
     }, 15000);
     // polling fallback while the socket is down (guests only)
-    pollTimer = window.setInterval(() => {
+    const pollTimer = window.setInterval(() => {
       if (!ws || ws.readyState !== WebSocket.OPEN) poll();
     }, 5000);
     const onVis = () => {
       if (document.visibilityState === "visible") {
-        if (!ws || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
-          retry = 0;
-          connect();
-        }
+        connectNow();
         poll();
       }
     };
@@ -151,20 +185,26 @@ export function useLive(opts: LiveOptions): Live {
       clearInterval(pingTimer);
       clearInterval(pollTimer);
       clearTimeout(reconnectTimer);
+      clearTimeout(slow);
+      window.removeEventListener("online", lost);
+      window.removeEventListener("offline", lost);
       document.removeEventListener("visibilitychange", onVis);
       ws?.close();
     };
   }, [role, guestId, token, enabled]);
 
-  return { state, connected, offset, refresh: () => refreshRef.current(), send: (m) => sendRef.current(m) };
+  return {
+    state,
+    connected,
+    struggling,
+    offset,
+    refresh: useCallback(() => refreshRef.current(), []),
+    retry: useCallback(() => retryRef.current(), []),
+    send: useCallback((m: unknown) => sendRef.current(m), []),
+  };
 }
 
 /** Estimated playback position (seconds) right now, from the last report. */
-export function estPosition(
-  p: { position: number; position_at: number; is_playing: boolean } | null | undefined,
-  offset: number,
-): number {
-  if (!p) return 0;
-  if (!p.is_playing) return p.position;
-  return p.position + Math.max(0, serverNow(offset) - p.position_at);
+export function estPosition(p: Parameters<typeof positionAt>[0], offset: number): number {
+  return positionAt(p, serverNow(offset));
 }

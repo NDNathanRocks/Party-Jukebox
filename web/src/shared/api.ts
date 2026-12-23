@@ -1,6 +1,8 @@
 // Small fetch wrapper: guest identity header, timeouts, one retry on network failure,
 // and friendly error messages straight from the server's rule engine.
 
+import { local } from "./store";
+
 const GUEST_KEY = "jukebox.guest";
 const HOST_KEY = "jukebox.host";
 
@@ -11,25 +13,23 @@ export interface GuestIdentity {
 
 export function loadGuest(): GuestIdentity | null {
   try {
-    const raw = localStorage.getItem(GUEST_KEY);
-    return raw ? (JSON.parse(raw) as GuestIdentity) : null;
+    const g = JSON.parse(local.get(GUEST_KEY) ?? "null");
+    return g && typeof g.guest_id === "string" && typeof g.name === "string" ? g : null;
   } catch {
     return null;
   }
 }
 
 export function saveGuest(g: GuestIdentity | null) {
-  if (g) localStorage.setItem(GUEST_KEY, JSON.stringify(g));
-  else localStorage.removeItem(GUEST_KEY);
+  local.set(GUEST_KEY, g ? JSON.stringify(g) : null);
 }
 
 export function loadHostToken(): string | null {
-  return localStorage.getItem(HOST_KEY);
+  return local.get(HOST_KEY);
 }
 
 export function saveHostToken(t: string | null) {
-  if (t) localStorage.setItem(HOST_KEY, t);
-  else localStorage.removeItem(HOST_KEY);
+  local.set(HOST_KEY, t);
 }
 
 export class ApiError extends Error {
@@ -50,7 +50,12 @@ interface Opts {
   host?: boolean;
   timeout?: number;
   retry?: boolean;
+  /** cancels the request: the caller has moved on */
+  signal?: AbortSignal;
 }
+
+const OFFLINE = "No connection. Check your signal and try again.";
+const SLOW = "That's taking longer than it should. Check the queue before you try again.";
 
 export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   const { method = opts.body !== undefined ? "POST" : "GET", body, host = false, timeout = 15000 } = opts;
@@ -62,9 +67,15 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
     const t = loadHostToken();
     if (t) headers["Authorization"] = `Bearer ${t}`;
   }
+  let timedOut = false;
   const attempt = async (): Promise<Response> => {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeout);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+    }, timeout);
+    opts.signal?.addEventListener("abort", () => ctl.abort(), { once: true });
+    if (opts.signal?.aborted) ctl.abort();
     try {
       return await fetch(path, {
         method,
@@ -80,14 +91,15 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
   try {
     res = await attempt();
   } catch {
+    if (opts.signal?.aborted) throw new ApiError(0, "cancelled", "");
     // Weak signal: one quiet retry, but only where repeating is harmless. A POST like "add" may have
     // reached the server even though the answer got lost, and sending it again would add it twice.
-    if (method !== "GET" && !opts.retry) throw new ApiError(0, "network", "No connection. Check your signal and try again.");
+    if (method !== "GET" && !opts.retry) throw new ApiError(0, "network", timedOut ? SLOW : OFFLINE);
     try {
       await new Promise((r) => setTimeout(r, 700));
       res = await attempt();
     } catch {
-      throw new ApiError(0, "network", "No connection. Check your signal and try again.");
+      throw new ApiError(0, opts.signal?.aborted ? "cancelled" : "network", OFFLINE);
     }
   }
   let data: any = null;
@@ -101,13 +113,6 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
     throw new ApiError(res.status, d.code ?? "error", d.message ?? "Something went wrong. Try again.", d);
   }
   return data as T;
-}
-
-export function fmtTime(s: number): string {
-  if (!isFinite(s) || s < 0) s = 0;
-  const m = Math.floor(s / 60);
-  const ss = Math.floor(s % 60);
-  return `${m}:${ss.toString().padStart(2, "0")}`;
 }
 
 export function wsUrl(path: string): string {

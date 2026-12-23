@@ -198,7 +198,7 @@ class Conductor:
         if np.source == "guest" and self.emit:
             name = self.engine.guest_name(np.guest_id)
             await self.emit({"type": "event", "kind": "now_playing", "title": np.track.title,
-                             "artist": np.track.artist, "by": name})
+                             "artist": np.track.artist, "by": name, "thumbnail": np.track.thumbnail})
 
     # -------------------------------------------------------------- loop
     async def run(self) -> None:

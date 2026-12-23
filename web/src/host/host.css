@@ -1,237 +1,387 @@
+/* A control surface: same tokens, quieter. Phone: three tabs. 1000px and up: three columns, everything in view. */
 .h-app {
   position: relative;
-  max-width: 640px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: calc(44px + env(safe-area-inset-top)) 14px 80px;
+  padding: calc(48px + env(safe-area-inset-top)) 14px calc(88px + env(safe-area-inset-bottom));
 }
 .h-app > .garland {
-  height: 34px;
+  --gh: 32px;
 }
 .h-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 12px;
+  align-items: center;
+  margin-bottom: 6px;
 }
 .h-head h1,
 .h-login h1 {
-  font-family: var(--serif);
-  font-weight: 400;
-  font-size: 28px;
-  margin: 0;
+  font: 400 1.75rem/1.1 var(--serif);
   color: var(--gold);
 }
 .h-link {
-  color: var(--sage);
-  font-weight: 600;
-  padding: 8px;
-}
-.h-card {
-  background: rgba(11, 31, 23, 0.65);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  padding: 16px;
-  margin-bottom: 12px;
-}
-.h-card h2 {
-  font-size: 17px;
-  margin: 0 0 10px;
-}
-.h-card.h-alert {
-  border-color: var(--red);
-  background: rgba(200, 71, 61, 0.12);
-}
-.h-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  align-items: center;
-}
-.h-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  font-size: 14px;
-}
-.h-dot i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--red);
-  box-shadow: 0 0 0 3px var(--red-soft);
-}
-.h-dot.on i {
-  background: #6fcf8f;
-  box-shadow: 0 0 0 3px rgba(111, 207, 143, 0.2);
+  min-height: 44px;
+  padding: 0 8px;
+  font-weight: 700;
+  color: var(--gold);
+  text-decoration: underline;
+  text-decoration-color: rgba(242, 193, 78, 0.45);
+  text-underline-offset: 4px;
 }
 .h-dim {
   color: var(--sage);
-  font-size: 14px;
+  font-size: var(--t-sm);
+}
+.h-warn,
+.h-err {
+  font-size: var(--t-sm);
 }
 .h-warn {
-  width: 100%;
-  margin: 4px 0 0;
-  color: #f7dc98;
-  font-size: 14px;
+  color: var(--butter);
 }
 .h-err {
-  color: #f3b6af;
+  color: var(--blush);
 }
-.h-err.small {
-  width: 100%;
-  margin: 0;
-  font-size: 13px;
-}
-.h-np {
+
+.h-status {
   display: flex;
-  gap: 12px;
-  align-items: center;
-  margin-bottom: 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 20px;
+  margin-bottom: 14px;
 }
-.h-np .art {
-  width: 56px;
-  height: 56px;
+.h-status ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+.h-status li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: var(--t-sm);
+  color: var(--blush);
+}
+.h-status li i {
+  /* a hollow bulb is out, a full one is lit: not told apart by colour alone */
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+}
+.h-status li.on {
+  color: var(--frost);
+}
+.h-status li.on i {
+  background: var(--live);
+  border-color: var(--live);
+}
+.h-status > p {
+  flex-basis: 100%;
+  padding: 10px 14px;
+  border-radius: var(--r-xs);
+  background: var(--gold-soft);
+}
+.h-status > p.h-err {
+  background: var(--red-soft);
+}
+
+.h-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 0 -14px 12px;
+  padding: calc(6px + env(safe-area-inset-top)) 14px 6px;
+  background: var(--evergreen);
+}
+.h-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 48px;
+  border-radius: var(--r-xs);
+  background: var(--pine);
+  color: var(--sage);
+  font-weight: 700;
+  transition: transform var(--press) ease-out, background-color var(--quick), color var(--quick);
+}
+.h-tabs button:active {
+  transform: scale(0.97);
+}
+.h-tabs button.on {
+  background: var(--gold);
+  color: var(--ink);
+}
+
+.h-cols,
+.h-col {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+}
+.h-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--r-sm);
+  background: var(--pine);
+}
+.h-card.h-alert {
+  background: #4c1d18;
+}
+.h-card h2 {
+  font: 400 1.1875rem/1.2 var(--serif);
+}
+.h-card h3 {
+  margin-top: 6px;
+  font-size: var(--t-md);
+}
+.h-center {
+  justify-items: center;
+  padding: 48px 20px;
+  text-align: center;
+}
+.h-wide {
+  width: 100%;
+  white-space: normal;
 }
 .h-row {
   display: flex;
   gap: 8px;
-  align-items: center;
 }
 .h-row .btn {
-  flex: 1;
-}
-.h-row .h-input + .btn {
   flex: none;
+  min-width: 76px;
 }
-.h-wide {
-  width: 100%;
-  margin-top: 10px;
-}
-.h-field {
-  display: grid;
-  gap: 6px;
-  margin-top: 14px;
-  font-size: 14px;
-  color: var(--sage);
-}
-.h-field input[type="range"] {
-  width: 100%;
-  accent-color: var(--gold);
-  height: 28px;
-}
-.h-field-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-}
-.h-field-row > span:first-child {
+.h-row.h-even .btn {
   flex: 1;
 }
-.h-input {
-  width: 100%;
-  min-height: 46px;
-  padding: 0 14px;
-  border-radius: var(--r-md);
-  border: 1px solid rgba(233, 240, 234, 0.16);
-  background: var(--pine);
-  font-size: 16px;
-  outline: none;
-}
-.h-input:focus {
-  border-color: var(--gold);
-}
-.h-num {
-  width: 76px;
-  min-height: 40px;
-  padding: 0 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid rgba(233, 240, 234, 0.16);
-  background: var(--pine);
-  font-size: 16px;
-  text-align: center;
-}
-.h-switch {
-  width: 22px;
-  height: 22px;
-  accent-color: var(--gold);
-}
-.h-seg {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 6px;
-}
-.h-seg.small {
+.h-np {
   display: flex;
+  gap: 14px;
+  align-items: center;
 }
-.h-seg button {
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--r-sm);
-  background: rgba(233, 240, 234, 0.07);
+.h-np .art {
+  width: 72px;
+  height: 72px;
+}
+.h-np > div {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.h-np b {
+  font: 400 1.125rem/1.2 var(--serif);
+}
+.h-volume {
+  display: grid;
+  grid-template-columns: auto 1fr minmax(3.6em, auto);
+  align-items: center;
+  gap: 12px;
   font-weight: 600;
 }
-.h-seg button.on {
-  background: var(--gold);
-  color: var(--pine);
+.h-volume input {
+  width: 100%;
+  height: 44px;
+  cursor: pointer;
 }
-.h-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.h-volume output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
+
 .h-list li {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  min-height: 60px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  background: var(--pine);
 }
-.h-li-text {
+.h-list li:first-child {
+  border-top: 0;
+}
+.h-list .art {
+  width: 44px;
+  height: 44px;
+  margin-right: 4px;
+}
+.h-scroll {
+  max-height: 420px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pine-2) transparent;
+}
+.h-text {
   flex: 1;
   min-width: 0;
   display: grid;
 }
-.h-li-text b,
-.h-li-text span {
-  white-space: nowrap;
+.h-text b,
+.h-text span {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.h-li-actions {
-  display: flex;
+.h-act {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 52px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--r-xs);
+  background: rgba(233, 240, 234, 0.11);
+  font-weight: 600;
+  font-size: var(--t-sm);
+  transition: transform var(--press) ease-out, background-color var(--quick);
+}
+.h-act:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.h-act:disabled {
+  opacity: 0.45;
+}
+.h-act.bad {
+  color: var(--blush);
+}
+.h-act.bad.armed {
+  background: var(--red);
+  color: #fff;
+}
+.h-choice {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
 }
-.h-li-actions button {
-  min-height: 38px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: rgba(233, 240, 234, 0.08);
+.h-choice button {
+  min-height: 46px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  background: rgba(233, 240, 234, 0.09);
   font-weight: 600;
-  font-size: 14px;
+  transition: transform var(--press) ease-out, background-color var(--quick);
 }
-.h-li-actions button.bad {
-  color: #f3b6af;
+.h-choice button:active {
+  transform: scale(0.97);
+}
+.h-choice button.on {
+  background: var(--gold);
+  color: var(--ink);
+}
+.h-nudge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.h-nudge > span {
+  flex: 1;
+  display: grid;
+  font-weight: 600;
+}
+.h-nudge output {
+  font-weight: 400;
+  font-size: var(--t-sm);
+  color: var(--sage);
+  font-variant-numeric: tabular-nums;
+}
+.h-tvs {
+  display: grid;
+  gap: 10px;
+}
+.h-tvs li {
+  display: grid;
+}
+.h-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+.h-rule > span:first-child {
+  flex: 1;
+}
+.h-rule .field {
+  width: 76px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.h-rule .h-dim {
+  width: 3.6em;
+}
+.h-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 54px;
+  height: 32px;
+  margin: 6px 0;
+  border-radius: var(--r-full);
+  border: 2px solid var(--sage);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--quick), border-color var(--quick);
+}
+.h-switch::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--sage);
+  transition: transform var(--quick) var(--ease), background-color var(--quick);
+}
+.h-switch:checked {
+  background: var(--gold);
+  border-color: var(--gold);
+}
+.h-switch:checked::after {
+  transform: translateX(22px);
+  background: var(--ink);
+}
+
+.h-toasts {
+  position: fixed;
+  z-index: 40;
+  inset: auto 14px calc(20px + env(safe-area-inset-bottom));
+  pointer-events: none;
 }
 .h-toast {
-  position: fixed;
-  left: 50%;
-  bottom: calc(20px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  padding: 12px 18px;
-  border-radius: var(--r-md);
-  background: #f6edd6;
+  width: fit-content;
+  max-width: min(520px, 100%);
+  margin: 0 auto;
+  padding: 13px 18px;
+  border-radius: var(--r-xs);
+  background: var(--frost);
   color: var(--pine);
-  font-weight: 700;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
-  z-index: 40;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  box-shadow: var(--e-3);
+  animation: h-rise 320ms var(--ease);
 }
 .h-toast.bad {
-  background: #f8d6d1;
-  color: #4a1410;
+  background: #ffd9d3;
+  color: #55140c;
 }
+@keyframes h-rise {
+  from {
+    transform: translateY(18px);
+    opacity: 0;
+  }
+}
+
 .h-login {
   position: relative;
   min-height: 100dvh;
@@ -244,47 +394,48 @@
   max-width: 340px;
   display: grid;
   gap: 14px;
-  text-align: center;
 }
-.h-nudge-value {
-  min-width: 9.5em;
-  font-variant-numeric: tabular-nums;
+.h-login h1 {
+  font-size: var(--t-2xl);
 }
-.h-hint {
-  margin: 10px 0 0;
-  font-size: 0.85rem;
-  color: rgba(233, 240, 234, 0.65);
-}
-.h-seg button:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.h-tv-list {
-  list-style: none;
-  margin: 0 0 10px;
-  padding: 0;
+.h-login label {
   display: grid;
   gap: 6px;
+  font-weight: 600;
 }
-.h-tv {
-  padding-left: 18px;
-  position: relative;
+.h-login .h-err:empty {
+  display: none;
 }
-.h-tv::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  top: 0.45em;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #f7dc98;
+
+@media (hover: hover) {
+  .h-act:hover:not(:disabled):not(.armed),
+  .h-choice button:hover:not(.on) {
+    background: rgba(233, 240, 234, 0.19);
+  }
+  .h-tabs button:hover:not(.on) {
+    color: var(--frost);
+  }
 }
-.h-tv.ok::before {
-  background: #7fb58f;
+@media (min-width: 600px) {
+  .h-app {
+    padding-left: 28px;
+    padding-right: 28px;
+  }
+  .h-tabs {
+    margin: 0 0 14px;
+    padding-left: 0;
+    padding-right: 0;
+  }
 }
-.h-nowrap {
-  flex-shrink: 0;
-  white-space: nowrap;
+@media (min-width: 1000px) {
+  .h-app {
+    padding-top: 60px;
+  }
+  .h-cols {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .h-col {
+    gap: 16px;
+  }
 }

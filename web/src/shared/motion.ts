@@ -1,0 +1,49 @@
+// Motion helpers on the browser's own animation engine (Web Animations): transform and opacity only.
+import { useLayoutEffect, useRef, type RefObject } from "react";
+
+export const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
+export const calm = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+/**
+ * Rows glide to their new place when the order changes. Mark each with data-flip="<id>".
+ * Interruptible: a row that is still moving carries on from where it is, never from where it was going.
+ */
+export function useFlip(list: RefObject<HTMLElement | null>, order: string, duration = 460) {
+  const last = useRef(new Map<string, number>());
+  const running = useRef(new Map<string, Animation>());
+  const width = useRef(0);
+  useLayoutEffect(() => {
+    const box = list.current;
+    const now = new Map<string, number>();
+    if (box) {
+      const resized = width.current !== box.offsetWidth; // turned the phone: rows moved, but not in the queue
+      width.current = box.offsetWidth;
+      for (const el of Array.from(box.querySelectorAll<HTMLElement>("[data-flip]"))) {
+        const id = el.dataset.flip!;
+        const top = el.offsetTop;
+        now.set(id, top);
+        const before = last.current.get(id);
+        if (resized || calm() || !el.animate) continue;
+        if (before === undefined) {
+          // someone else's new song slips in from the side; nothing moves when the page first opens
+          if (last.current.size)
+            el.animate([{ transform: "translateX(28px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 380, easing: EASE_OUT });
+          continue;
+        }
+        const going = running.current.get(id);
+        const shift = going?.playState === "running" ? new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 : 0;
+        const from = before + shift - top;
+        if (Math.abs(from) < 1) continue;
+        going?.cancel();
+        el.style.zIndex = from > 0 ? "2" : "1"; // the one moving up passes over the others
+        const a = el.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration, easing: EASE_OUT });
+        a.onfinish = () => {
+          el.style.zIndex = "";
+          running.current.delete(id);
+        };
+        running.current.set(id, a);
+      }
+    }
+    last.current = now;
+  }, [list, order, duration]);
+}

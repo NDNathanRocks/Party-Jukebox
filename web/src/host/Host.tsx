@@ -1,518 +1,723 @@
-import { useEffect, useState } from "react";
-import { ApiError, api, fmtTime, loadHostToken, saveHostToken } from "../shared/api";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ApiError, api, loadHostToken, saveHostToken } from "../shared/api";
 import { Garland } from "../shared/Garland";
+import { useMedia, useTick } from "../shared/hooks";
+import { IconMe, IconNote, IconPause, IconPlay, IconSkip, IconTv } from "../shared/icons";
 import { estPosition, useLive } from "../shared/live";
+import { fmtTime, plural } from "../shared/logic";
+import { useFlip } from "../shared/motion";
 import type { PartyState, TrackLite, TvStatus } from "../shared/types";
+import { Art, Spinner } from "../shared/ui";
 import "./host.css";
+
+/** `ok` is what to say when it worked; a function can look at the answer first. */
+type Call = (path: string, body: unknown, ok?: string | ((r: any) => string | undefined)) => Promise<any>;
+interface P {
+  st: PartyState;
+  call: Call;
+}
 
 export default function Host() {
   const [token, setToken] = useState<string | null>(() => loadHostToken());
-  const live = useLive({ role: "host", token, enabled: !!token });
-  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [why, setWhy] = useState("");
+  const out = useCallback((reason = "") => {
+    saveHostToken(null);
+    setToken(null);
+    setWhy(reason);
+  }, []);
+  if (!token) return <Login onToken={setToken} why={why} />;
+  return <Panel token={token} out={out} />;
+}
 
+const EXPIRED = "You've been signed out. Enter the PIN to get back in.";
+type Tab = "music" | "tv" | "party";
+
+function Panel({ token, out }: { token: string; out: (why?: string) => void }) {
+  const live = useLive({ role: "host", token, onRefused: () => out(EXPIRED) });
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [tab, setTab] = useState<Tab>("music");
+  const wide = useMedia("(min-width: 1000px)");
   useEffect(() => {
     if (!msg) return;
-    const t = setTimeout(() => setMsg(null), 4000);
+    const t = setTimeout(() => setMsg(null), msg.bad ? 6000 : 3500);
     return () => clearTimeout(t);
   }, [msg]);
 
-  if (!token) return <Login onToken={setToken} />;
-  const st = live.state;
-
-  const call = async (path: string, body: unknown, ok?: string) => {
+  const call: Call = async (path, body, ok) => {
     try {
-      const r = await api(path, { body, host: true });
-      if (ok) setMsg({ text: ok });
+      const r = await api(path, { body, host: true, timeout: 45000 });
+      const text = typeof ok === "function" ? ok(r) : ok;
+      if (text) setMsg({ text });
       return r;
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        saveHostToken(null);
-        setToken(null);
-      }
-      setMsg({ text: e instanceof ApiError ? e.message : "Failed", bad: true });
+      if (e instanceof ApiError && e.status === 401) out(EXPIRED);
+      else setMsg({ text: e instanceof ApiError ? e.message : "That didn't work. Try again.", bad: true });
       return null;
     }
   };
 
+  const st = live.state;
+  const show = (t: Tab, body: ReactNode) => (wide || tab === t) && <div className="h-col">{body}</div>;
   return (
     <div className="h-app">
-      <Garland count={12} />
+      <Garland count={14} />
       <header className="h-head">
         <h1>Host controls</h1>
-        <button className="h-link" onClick={() => { saveHostToken(null); setToken(null); }}>
+        <button className="h-link" onClick={() => out()}>
           Lock
         </button>
       </header>
       {!st ? (
-        <div className="h-card"><div className="spinner" /></div>
+        <Waiting struggling={live.struggling} retry={live.retry} />
       ) : (
         <>
           <Status st={st} connected={live.connected} />
-          <TvPanel st={st} call={call} />
-          <Transport st={st} offset={live.offset} call={call} />
-          <TvSettings st={st} call={call} />
-          <Fallback st={st} call={call} />
-          <QueueMod st={st} call={call} />
-          <HostAdd call={call} />
-          <Guests st={st} call={call} />
-          <Rules st={st} call={call} />
-          <Filler st={st} call={call} />
-          <Announce st={st} call={call} />
+          {!wide && (
+            <nav className="h-tabs" aria-label="Sections">
+              {(
+                [
+                  ["music", "Music", <IconNote key="i" />],
+                  ["tv", "TV", <IconTv key="i" />],
+                  ["party", "Party", <IconMe key="i" />],
+                ] as const
+              ).map(([k, label, icon]) => (
+                <button key={k} className={tab === k ? "on" : ""} aria-current={tab === k ? "page" : undefined} onClick={() => setTab(k)}>
+                  {icon}
+                  {label}
+                </button>
+              ))}
+            </nav>
+          )}
+          <main className="h-cols">
+            {show(
+              "music",
+              <>
+                <Transport st={st} offset={live.offset} call={call} />
+                <HostAdd call={call} />
+                <QueueMod st={st} call={call} />
+              </>,
+            )}
+            {show(
+              "tv",
+              <>
+                <TvPanel st={st} call={call} />
+                <TvSettings st={st} call={call} />
+                <Announce st={st} call={call} />
+                <Fallback st={st} call={call} />
+              </>,
+            )}
+            {show(
+              "party",
+              <>
+                <Guests st={st} call={call} />
+                <Rules st={st} call={call} />
+                <Filler st={st} call={call} />
+              </>,
+            )}
+          </main>
         </>
       )}
-      {msg && <div className={`h-toast${msg.bad ? " bad" : ""}`}>{msg.text}</div>}
+      <div className="h-toasts" role="status">
+        {msg && (
+          <div key={msg.text} className={`h-toast${msg.bad ? " bad" : ""}`}>
+            {msg.text}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-type Call = (path: string, body: unknown, ok?: string) => Promise<any>;
+function Waiting({ struggling, retry }: { struggling: boolean; retry: () => void }) {
+  if (!struggling)
+    return (
+      <div className="h-cols" role="status">
+        <span className="sr-only">Loading</span>
+        {[320, 420, 360].map((h) => (
+          <i key={h} className="strip-skeleton" style={{ height: h }} aria-hidden />
+        ))}
+      </div>
+    );
+  return (
+    <div className="h-card h-center" role="alert">
+      <h2>Can't reach the jukebox</h2>
+      <p className="h-dim">It may be waking up, which can take a minute. We're still trying.</p>
+      <button className="btn" onClick={retry}>
+        Try now
+      </button>
+    </div>
+  );
+}
 
-function Login({ onToken }: { onToken: (t: string) => void }) {
+function Login({ onToken, why }: { onToken: (t: string) => void; why: string }) {
   const [pin, setPin] = useState("");
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(why);
   const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!pin || busy) return input.current?.focus();
     setBusy(true);
     setErr("");
     try {
-      const r = await api<{ token: string }>("/api/host/login", { body: { pin } });
+      const r = await api<{ token: string }>("/api/host/login", { body: { pin }, timeout: 60000 });
       saveHostToken(r.token);
       onToken(r.token);
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : "Couldn't log in");
-    } finally {
+    } catch (x) {
+      setErr(x instanceof ApiError ? x.message : "Couldn't sign in. Try again.");
       setBusy(false);
+      input.current?.select();
     }
   };
   return (
-    <div className="h-login">
-      <Garland count={10} />
+    <main className="h-login">
+      <Garland count={12} />
       <form onSubmit={submit}>
         <h1>Host controls</h1>
-        <input className="h-input" type="password" placeholder="Host PIN" value={pin} onChange={(e) => setPin(e.target.value)} autoFocus autoComplete="current-password" />
-        {err && <p className="h-err">{err}</p>}
-        <button className="btn" disabled={!pin || busy}>
+        <label>
+          <span>Host PIN</span>
+          <input
+            ref={input}
+            className="field"
+            type="password"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            autoFocus
+            autoComplete="current-password"
+            aria-invalid={!!err}
+            aria-describedby="pin-err"
+          />
+        </label>
+        <p id="pin-err" className="h-err" role="alert">
+          {err}
+        </p>
+        <button className="btn" aria-busy={busy}>
+          {busy && <Spinner />}
           Unlock
         </button>
       </form>
-    </div>
-  );
-}
-
-function Dot({ on, label }: { on: boolean; label: string }) {
-  return (
-    <span className={`h-dot${on ? " on" : ""}`}>
-      <i />
-      {label}
-    </span>
+    </main>
   );
 }
 
 function Status({ st, connected }: { st: PartyState; connected: boolean }) {
   const p = st.player;
+  const parts: [string, boolean][] = [
+    ["Server", connected],
+    ["Party PC", p.agent],
+    ["Player", p.player],
+  ];
+  const tvs = st.clients?.tv ?? 0;
   return (
-    <section className="h-card h-status">
-      <Dot on={connected} label="Server" />
-      <Dot on={p.agent} label="PC agent" />
-      <Dot on={p.player} label={`Player${p.player_kind ? ` (${p.player_kind})` : ""}`} />
-      <span className="h-dim">{st.active_guests} active guests · {st.clients?.tv ?? 0} TV screen{st.clients?.tv === 1 ? "" : "s"}</span>
-      {p.last_error && <p className="h-err small">{p.last_error}</p>}
-      {!p.agent && <p className="h-warn">The agent on your PC isn't connected. Start it with start-agent.cmd.</p>}
-      {p.agent && !p.player && <p className="h-warn">Pear isn't reachable. Open Pear and check the API Server plugin is on.</p>}
-    </section>
-  );
-}
-
-const VIDEO_TEXT: Record<TvStatus["video"], string> = {
-  video: "Music video playing, in sync",
-  starting: "Music video loading (or an ad is playing first)",
-  no_video: "No music video found for this song: album art",
-  unsynced: "Only a video with a different cut was found: album art, so lips never look out of sync",
-  blocked: "YouTube won't let this video play on other sites: album art",
-  gave_up: "Couldn't keep the video in sync: album art (try Re-sync)",
-  off: "Video off (TV mode)",
-  loading: "Getting video and lyrics…",
-  idle: "Nothing playing",
-};
-const LYRICS_TEXT: Record<TvStatus["lyrics"], string> = {
-  synced: "timed lyrics",
-  plain: "lyrics without timing (they scroll slowly)",
-  instrumental: "instrumental",
-  none: "no lyrics found",
-  loading: "lyrics loading",
-  off: "lyrics off",
-  idle: "",
-};
-
-/** What each TV is showing for the current song, and a button to pull it back in step. */
-function TvPanel({ st, call }: { st: PartyState; call: Call }) {
-  const tvs = st.tv_status ?? [];
-  const count = st.clients?.tv ?? 0;
-  const np = st.now_playing;
-  return (
-    <section className="h-card">
-      <h2>What the TV is showing</h2>
-      {count === 0 ? (
-        <p className="h-warn">No TV is open. Open {location.origin}/tv on the TV.</p>
-      ) : !tvs.length ? (
-        <p className="h-dim">The TV hasn't reported yet (it may need a refresh to get the latest version).</p>
-      ) : (
-        <ul className="h-tv-list">
-          {tvs.map((t, i) => {
-            const stale = np && t.video_id !== np.video_id && t.video !== "idle";
-            return (
-              <li key={i} className={`h-tv ${t.video === "video" ? "ok" : ""}`}>
-                {tvs.length > 1 && <b>Screen {i + 1}: </b>}
-                {stale ? "Catching up to the new song…" : VIDEO_TEXT[t.video]}
-                {!stale && LYRICS_TEXT[t.lyrics] && <span className="h-dim"> · {LYRICS_TEXT[t.lyrics]}</span>}
-              </li>
-            );
-          })}
-        </ul>
+    <section className="h-status" aria-label="Status">
+      <ul>
+        {parts.map(([label, on]) => (
+          <li key={label} className={on ? "on" : ""}>
+            <i aria-hidden />
+            {label}
+            <span className="sr-only">{on ? " is connected" : " is not connected"}</span>
+          </li>
+        ))}
+      </ul>
+      <span className="h-dim">
+        {plural(st.active_guests, "active guest")}, {tvs ? plural(tvs, "TV") : "no TV"}
+      </span>
+      {!connected && <p className="h-warn">Reconnecting. Buttons may not work until this is back.</p>}
+      {connected && !p.agent && <p className="h-warn">The party PC isn't connected. Start it with start-agent.cmd.</p>}
+      {p.agent && !p.player && <p className="h-warn">Pear isn't answering. Open Pear and check that its API Server plugin is on.</p>}
+      {p.last_error && <p className="h-err">{p.last_error}</p>}
+      {st.pin_is_published && (
+        <p className="h-warn">
+          Your host PIN is printed in this project's public code, so anyone can find it. Choose a new HOST_PIN on Render, under Environment.
+        </p>
       )}
-      <div className="h-row">
-        <button className="btn ghost h-nowrap" disabled={count === 0} onClick={() => call("/api/host/tv", { action: "resync" }, "TV re-synced")}>
-          Re-sync TV
-        </button>
-        <span className="h-dim">Lines the video and lyrics back up with the music, and retries a video it gave up on.</span>
-      </div>
     </section>
   );
 }
 
-function Transport({ st, offset, call }: { st: PartyState; offset: number; call: Call }) {
-  const np = st.now_playing;
-  const [vol, setVol] = useState(70);
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => tick((x) => x + 1), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const paused = !np?.is_playing || st.player.host_paused;
+function Card({ title, children, alert }: { title: string; children: ReactNode; alert?: boolean }) {
   return (
-    <section className="h-card">
-      <h2>Now playing</h2>
+    <section className={`h-card${alert ? " h-alert" : ""}`}>
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- music */
+
+function Transport({ st, offset, call }: P & { offset: number }) {
+  useTick(1000);
+  const np = st.now_playing;
+  const [drag, setDrag] = useState<number | null>(null);
+  const known = st.player.volume ?? null;
+  const vol = drag ?? known ?? 70;
+  const paused = !np?.is_playing || !!st.player.host_paused;
+  const setVolume = async () => {
+    if (drag === null) return;
+    await call("/api/host/player", { action: "volume", value: drag });
+    setDrag(null);
+  };
+  return (
+    <Card title="Now playing">
       {np ? (
         <div className="h-np">
-          <div className="art" style={{ backgroundImage: np.thumbnail ? `url(${np.thumbnail})` : undefined }} />
+          <Art src={np.thumbnail} />
           <div>
             <b>{np.title}</b>
-            <div className="h-dim">
-              {np.artist} · {np.source === "guest" ? `added by ${np.added_by}` : np.source === "filler" ? "party playlist" : "played on the PC"}
-            </div>
-            <div className="h-dim">
-              {fmtTime(Math.min(estPosition(np, offset), np.duration))} / {fmtTime(np.duration)} · skip votes {np.skip_votes}/{np.skip_needed}
-            </div>
+            <span className="h-dim">
+              {np.artist}, {np.source === "guest" ? `${np.added_by}'s pick` : np.source === "filler" ? "party playlist" : "played on the PC"}
+            </span>
+            <span className="h-dim">
+              {fmtTime(Math.min(estPosition(np, offset), np.duration))} of {fmtTime(np.duration)}. Skip votes: {np.skip_votes} of {np.skip_needed}
+            </span>
           </div>
         </div>
       ) : (
         <p className="h-dim">Nothing playing.</p>
       )}
-      <div className="h-row">
+      <div className="h-row h-even">
         <button className="btn" onClick={() => call("/api/host/player", { action: paused ? "play" : "pause" })}>
+          {paused ? <IconPlay /> : <IconPause />}
           {paused ? "Play" : "Pause"}
         </button>
         <button className="btn ghost" onClick={() => call("/api/host/player", { action: "skip" }, "Skipped")}>
+          <IconSkip />
           Skip
         </button>
       </div>
-      {st.player.host_paused && <p className="h-dim">Auto-advance is paused while you've paused the music.</p>}
-      <label className="h-field">
-        <span>Volume {vol}</span>
+      {st.player.host_paused && <p className="h-dim">You paused the music, so the next song waits too.</p>}
+      <label className="h-volume">
+        <span>Volume</span>
         <input
           type="range"
           min={0}
           max={100}
           value={vol}
-          onChange={(e) => setVol(+e.target.value)}
-          onPointerUp={() => call("/api/host/player", { action: "volume", value: vol })}
-          onKeyUp={() => call("/api/host/player", { action: "volume", value: vol })}
+          onChange={(e) => setDrag(+e.target.value)}
+          onPointerUp={setVolume}
+          onKeyUp={setVolume}
+          onBlur={setVolume}
         />
+        <output>{drag ?? known ?? "Not set"}</output>
       </label>
-    </section>
-  );
-}
-
-const MODES = [
-  ["video_lyrics", "Video + lyrics"],
-  ["lyrics", "Lyrics only"],
-  ["video", "Video only"],
-  ["info", "Party info"],
-] as const;
-
-function TvSettings({ st, call }: { st: PartyState; call: Call }) {
-  const set = (patch: object) => call("/api/host/rules", { patch });
-  return (
-    <section className="h-card">
-      <h2>TV screen</h2>
-      <div className="h-seg">
-        {MODES.map(([k, label]) => (
-          <button key={k} className={st.rules.tv_mode === k ? "on" : ""} onClick={() => set({ tv_mode: k })}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="h-field-row">
-        <span>Lyrics size</span>
-        <div className="h-seg small">
-          {(["s", "m", "l", "xl"] as const).map((k) => (
-            <button key={k} className={st.rules.lyrics_size === k ? "on" : ""} onClick={() => set({ lyrics_size: k })}>
-              {k.toUpperCase()}
-            </button>
-          ))}
-        </div>
-      </div>
-      <SpeakerDelay value={st.rules.speaker_delay ?? 0} onChange={(v) => set({ speaker_delay: v })} />
-      <SyncNudge label="Lyrics timing" value={st.rules.lyrics_offset ?? 0} onChange={(v) => set({ lyrics_offset: v })} />
-      <SyncNudge label="Video timing" value={st.rules.video_offset ?? 0} onChange={(v) => set({ video_offset: v })} />
-      <p className="h-hint">
-        Start with Speaker delay: if both the lyrics and the video run ahead of the music you hear, press More until
-        they line up (Bluetooth speakers and soundbars usually need 0.25–0.5 s). Then fine-tune either one on its own.
-      </p>
-    </section>
-  );
-}
-
-function SpeakerDelay({ value, onChange }: { value: number; onChange: (v: number) => void }) {
-  const step = (d: number) => onChange(Math.max(0, Math.min(3, Math.round((value + d) * 4) / 4)));
-  return (
-    <div className="h-field-row">
-      <span>Speaker delay</span>
-      <div className="h-seg small">
-        <button onClick={() => step(-0.25)} disabled={value <= 0} aria-label="Speaker delay: less">Less</button>
-        <button className="h-nudge-value" onClick={() => onChange(0)} title="Reset">
-          {value === 0 ? "None" : `${value.toFixed(2)} s`}
-        </button>
-        <button onClick={() => step(0.25)} disabled={value >= 3} aria-label="Speaker delay: more">More</button>
-      </div>
-    </div>
-  );
-}
-
-function SyncNudge({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
-  const step = (d: number) => onChange(Math.max(-5, Math.min(5, Math.round((value + d) * 4) / 4)));
-  const shown = value === 0 ? "In sync" : `${Math.abs(value).toFixed(2)} s ${value > 0 ? "later" : "earlier"}`;
-  return (
-    <div className="h-field-row">
-      <span>{label}</span>
-      <div className="h-seg small">
-        <button onClick={() => step(-0.25)} aria-label={`${label}: earlier`}>Earlier</button>
-        <button className="h-nudge-value" onClick={() => onChange(0)} title="Reset">{shown}</button>
-        <button onClick={() => step(0.25)} aria-label={`${label}: later`}>Later</button>
-      </div>
-    </div>
-  );
-}
-
-function Fallback({ st, call }: { st: PartyState; call: Call }) {
-  const [url, setUrl] = useState(st.fallback_url ?? "");
-  useEffect(() => setUrl(st.fallback_url ?? ""), [st.fallback_url]);
-  const on = st.fallback.show;
-  return (
-    <section className={`h-card${on ? " h-alert" : ""}`}>
-      <h2>Fallback plan</h2>
-      <p className="h-dim">If the jukebox breaks, show a QR code for your collaborative YouTube Music playlist on the TV.</p>
-      <input className="h-input" placeholder="Collaborative playlist link" value={url} onChange={(e) => setUrl(e.target.value)} />
-      <button className={`btn ${on ? "ghost" : "danger"} h-wide`} onClick={() => call("/api/host/fallback", { url, show: !on }, on ? "Fallback hidden" : "Fallback on the TV")}>
-        {on ? "Hide fallback QR" : "Show fallback QR on TV"}
-      </button>
-    </section>
-  );
-}
-
-function QueueMod({ st, call }: { st: PartyState; call: Call }) {
-  return (
-    <section className="h-card">
-      <h2>Queue ({st.queue.length})</h2>
-      {!st.queue.length && <p className="h-dim">Empty. {st.filler_name ? `Playing "${st.filler_name}" as filler.` : ""}</p>}
-      <ul className="h-list">
-        {st.queue.map((q) => (
-          <li key={q.id}>
-            <div className="h-li-text">
-              <b>{q.title}</b>
-              <span className="h-dim">
-                {q.artist} · {q.added_by ?? "filler"} · {q.score >= 0 ? `+${q.score}` : q.score}
-                {q.pinned ? " · pinned" : ""}
-                {q.locked ? " · next" : ""}
-              </span>
-            </div>
-            {!q.locked && !q.filler && (
-              <div className="h-li-actions">
-                <button onClick={() => call("/api/host/queue", { action: "top", item_id: q.id })}>Top</button>
-                <button className="bad" onClick={() => call("/api/host/queue", { action: "remove", item_id: q.id })}>
-                  Remove
-                </button>
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
+    </Card>
   );
 }
 
 function HostAdd({ call }: { call: Call }) {
   const [q, setQ] = useState("");
-  const [res, setRes] = useState<TrackLite[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<TrackLite[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState("");
   const search = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!q.trim()) return;
-    setBusy(true);
+    setBusy("search");
+    setErr("");
     try {
-      const r = await api<any>(`/api/host/search?q=${encodeURIComponent(q)}`, { host: true });
+      const r = await api<any>(`/api/host/search?q=${encodeURIComponent(q)}`, { host: true, timeout: 30000 });
       setRes(r.results ?? r.candidates ?? r.items ?? (r.track ? [r.track] : []));
-    } catch (e) {
-      setRes([]);
+    } catch (x) {
+      setRes(null);
+      setErr(x instanceof ApiError ? x.message : "The search didn't work. Try again.");
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  };
+  const add = async (ref?: string) => {
+    if (!ref) return;
+    setBusy(ref);
+    const r = await call("/api/host/add", { ref }, (x) => (x.ok ? `"${x.title}" plays next` : undefined));
+    setBusy(null);
+    if (r?.kind === "choose") setRes(r.candidates);
+    else if (r) {
+      setRes(null);
+      setQ("");
     }
   };
   return (
-    <section className="h-card">
-      <h2>Play a song next</h2>
+    <Card title="Play a song next">
       <form onSubmit={search} className="h-row">
-        <input className="h-input" placeholder="Search or paste a link" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn ghost" disabled={busy}>
-          Find
+        <input className="field" type="search" placeholder="Song, artist or link" aria-label="Search for a song, or paste a link" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn ghost" aria-busy={busy === "search"}>
+          {busy === "search" ? <Spinner /> : "Find"}
         </button>
       </form>
-      <ul className="h-list">
-        {res.slice(0, 8).map((t) => (
-          <li key={t.ref}>
-            <div className="h-li-text">
-              <b>{t.title}</b>
-              <span className="h-dim">{t.artist}</span>
-            </div>
-            <div className="h-li-actions">
-              <button onClick={async () => { if (await call("/api/host/add", { ref: t.ref }, "Added to the top")) setRes([]); }}>Add to top</button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
+      {err && (
+        <p className="h-err" role="alert">
+          {err}
+        </p>
+      )}
+      {res && !res.length && <p className="h-dim">No songs found. Check the spelling, or add the artist's name.</p>}
+      {!!res?.length && (
+        <ul className="h-list">
+          {res.slice(0, 8).map((t) => (
+            <li key={t.ref}>
+              <Art src={t.thumbnail} />
+              <Text title={t.title} sub={t.artist} />
+              <button className="h-act" disabled={!!busy} onClick={() => add(t.ref)} aria-label={`Play ${t.title} next`}>
+                {busy === t.ref ? <Spinner /> : "Play next"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }
 
-function Guests({ st, call }: { st: PartyState; call: Call }) {
-  const gs = (st.guests ?? []).filter((g) => g.id !== "host");
+function Text({ title, sub }: { title: string; sub: ReactNode }) {
   return (
-    <section className="h-card">
-      <h2>Guests ({gs.length})</h2>
-      <ul className="h-list">
+    <div className="h-text">
+      <b>{title}</b>
+      <span className="h-dim">{sub}</span>
+    </div>
+  );
+}
+
+function QueueMod({ st, call }: P) {
+  const list = useRef<HTMLUListElement>(null);
+  useFlip(list, st.queue.map((q) => q.id).join());
+  return (
+    <Card title={st.queue.length ? `Queue (${st.queue.length})` : "Queue"}>
+      {!st.queue.length && <p className="h-dim">No requests waiting. {st.filler_name ? `"${st.filler_name}" plays until there are.` : ""}</p>}
+      <ul className="h-list" ref={list}>
+        {st.queue.map((q) => (
+          <li key={q.id} data-flip={q.id}>
+            <Text
+              title={q.title}
+              sub={[q.artist, q.added_by ?? "party playlist", q.locked ? "plays next" : q.filler ? "" : plural(q.score, "vote"), q.pinned && !q.locked ? "moved to top" : ""].filter(Boolean).join(", ")}
+            />
+            {!q.locked && !q.filler && (
+              <>
+                <button className="h-act" onClick={() => call("/api/host/queue", { action: "top", item_id: q.id })} aria-label={`Move ${q.title} to the top`}>
+                  Top
+                </button>
+                <Sure label="Remove" sure="Sure?" name={q.title} onSure={() => call("/api/host/queue", { action: "remove", item_id: q.id }, `Removed "${q.title}"`)} />
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/** A button for things that can't be undone: the first press asks, the second does it. */
+function Sure({ label, sure, name, onSure }: { label: string; sure: string; name: string; onSure: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <button
+      className={`h-act bad${armed ? " armed" : ""}`}
+      aria-label={armed ? `Yes, ${label.toLowerCase()} ${name}` : `${label} ${name}`}
+      onClick={() => {
+        if (armed) onSure();
+        setArmed(!armed);
+      }}
+      onBlur={() => setArmed(false)}
+    >
+      {armed ? sure : label}
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------- tv */
+
+const VIDEO_TEXT: Record<TvStatus["video"], string> = {
+  video: "Music video playing, in sync",
+  starting: "Music video loading (or an ad is playing first)",
+  no_video: "Album art: no music video found for this song",
+  unsynced: "Album art: the only video found is a different cut, and lips would look out of sync",
+  blocked: "Album art: YouTube won't let this video play on other sites",
+  gave_up: "Album art: the video wouldn't stay in sync (try Re-sync)",
+  off: "Video off",
+  loading: "Getting the video and lyrics",
+  idle: "Nothing playing",
+};
+const LYRICS_TEXT: Record<TvStatus["lyrics"], string> = {
+  synced: "Timed lyrics",
+  plain: "Lyrics without timing (they scroll slowly)",
+  instrumental: "Instrumental",
+  none: "No lyrics found",
+  loading: "Lyrics loading",
+  off: "Lyrics off",
+  idle: "",
+};
+
+/** What each TV is showing for the current song, and a button to pull it back in step. */
+function TvPanel({ st, call }: P) {
+  const tvs = st.tv_status ?? [];
+  const count = st.clients?.tv ?? 0;
+  const np = st.now_playing;
+  return (
+    <Card title="On the TV now">
+      {count === 0 ? (
+        <p className="h-warn">No TV is open. On the TV, go to {location.host}/tv</p>
+      ) : !tvs.length ? (
+        <p className="h-dim">The TV hasn't reported yet. If it stays like this, refresh the TV page.</p>
+      ) : (
+        <ul className="h-tvs">
+          {tvs.map((t, i) => {
+            const stale = np && t.video_id !== np.video_id && t.video !== "idle";
+            return (
+              <li key={i}>
+                {tvs.length > 1 && <b>Screen {i + 1}</b>}
+                <span>{stale ? "Catching up to the new song" : VIDEO_TEXT[t.video]}</span>
+                {!stale && LYRICS_TEXT[t.lyrics] && <span className="h-dim">{LYRICS_TEXT[t.lyrics]}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <button className="btn ghost h-wide" disabled={count === 0} onClick={() => call("/api/host/tv", { action: "resync" }, "TV re-synced")}>
+        Re-sync TV
+      </button>
+      <p className="h-dim">Lines the video and lyrics up with the music again, and retries a video it gave up on.</p>
+    </Card>
+  );
+}
+
+const MODES = [
+  ["video_lyrics", "Video and lyrics"],
+  ["lyrics", "Lyrics only"],
+  ["video", "Video only"],
+  ["info", "Party info"],
+] as const;
+const SIZES = [
+  ["s", "Small"],
+  ["m", "Medium"],
+  ["l", "Large"],
+  ["xl", "Huge"],
+] as const;
+
+function Choice<T extends string>({ label, options, value, onPick }: { label: string; options: readonly (readonly [T, string])[]; value: T; onPick: (v: T) => void }) {
+  return (
+    <div className="h-choice" role="group" aria-label={label}>
+      {options.map(([k, text]) => (
+        <button key={k} className={value === k ? "on" : ""} aria-pressed={value === k} onClick={() => onPick(k)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TvSettings({ st, call }: P) {
+  const set = (patch: object) => call("/api/host/rules", { patch });
+  const r = st.rules;
+  return (
+    <Card title="TV screen">
+      <Choice label="What the TV shows" options={MODES} value={r.tv_mode} onPick={(tv_mode) => set({ tv_mode })} />
+      <h3>Lyrics size</h3>
+      <Choice label="Lyrics size" options={SIZES} value={r.lyrics_size} onPick={(lyrics_size) => set({ lyrics_size })} />
+      <h3>Timing</h3>
+      <p className="h-dim">
+        If lyrics and video both run ahead of the music, raise the speaker delay until they line up. Bluetooth speakers usually need 0.25 to 0.5 s. Then
+        fine-tune either one.
+      </p>
+      <Nudge label="Speaker delay" value={r.speaker_delay ?? 0} min={0} max={3} less="Less" more="More" text={(v) => (v ? `${v.toFixed(2)} s` : "None")} onChange={(v) => set({ speaker_delay: v })} />
+      <Nudge label="Lyrics" value={r.lyrics_offset ?? 0} min={-5} max={5} less="Earlier" more="Later" text={shift} onChange={(v) => set({ lyrics_offset: v })} />
+      <Nudge label="Video" value={r.video_offset ?? 0} min={-5} max={5} less="Earlier" more="Later" text={shift} onChange={(v) => set({ video_offset: v })} />
+    </Card>
+  );
+}
+const shift = (v: number) => (v === 0 ? "In step" : `${Math.abs(v).toFixed(2)} s ${v > 0 ? "later" : "earlier"}`);
+
+interface NudgeProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  less: string;
+  more: string;
+  text: (v: number) => string;
+  onChange: (v: number) => void;
+}
+function Nudge({ label, value, min, max, less, more, text, onChange }: NudgeProps) {
+  const step = (d: number) => onChange(Math.max(min, Math.min(max, Math.round((value + d) * 4) / 4)));
+  return (
+    <div className="h-nudge" role="group" aria-label={`${label} timing`}>
+      <span>
+        {label}
+        <output>{text(value)}</output>
+      </span>
+      {value !== 0 && (
+        <button className="h-link" onClick={() => onChange(0)} aria-label={`Reset ${label.toLowerCase()}`}>
+          Reset
+        </button>
+      )}
+      <button className="h-act" onClick={() => step(-0.25)} disabled={value <= min}>
+        {less}
+      </button>
+      <button className="h-act" onClick={() => step(0.25)} disabled={value >= max}>
+        {more}
+      </button>
+    </div>
+  );
+}
+
+function Announce({ st, call }: P) {
+  const [text, setText] = useState(st.announcement);
+  const shown = st.announcement;
+  return (
+    <Card title="Announcement">
+      <p className="h-dim">{shown ? `Showing now: "${shown}"` : "Shows on the TV and on everyone's phone."}</p>
+      <form
+        className="h-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) void call("/api/host/announce", { text }, "It's on the TV and everyone's phone");
+        }}
+      >
+        <input className="field" maxLength={140} placeholder="Dinner's ready!" aria-label="Announcement" value={text} onChange={(e) => setText(e.target.value)} />
+        <button className="btn ghost">Show</button>
+      </form>
+      {shown && (
+        <button
+          className="h-link"
+          onClick={async () => {
+            if (await call("/api/host/announce", { text: "" }, "Announcement taken down")) setText("");
+          }}
+        >
+          Take it down
+        </button>
+      )}
+    </Card>
+  );
+}
+
+function Fallback({ st, call }: P) {
+  const saved = st.fallback_url ?? "";
+  const [url, setUrl] = useState(saved);
+  const [seen, setSeen] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    setUrl(saved);
+  }
+  const on = st.fallback.show;
+  return (
+    <Card title="Backup plan" alert={on}>
+      <p className="h-dim">If the jukebox breaks, the TV can show a QR code for a shared YouTube Music playlist instead.</p>
+      <input className="field" type="url" placeholder="Shared playlist link" aria-label="Shared playlist link" value={url} onChange={(e) => setUrl(e.target.value)} />
+      <button
+        className={`btn h-wide ${on ? "ghost" : "danger"}`}
+        disabled={!on && !url.trim()}
+        onClick={() => call("/api/host/fallback", { url, show: !on }, on ? "The TV is back to normal" : "The backup code is on the TV")}
+      >
+        {on ? "Hide the backup code" : "Show the backup code on the TV"}
+      </button>
+    </Card>
+  );
+}
+
+/* ---------------------------------------------------------------- party */
+
+function Guests({ st, call }: P) {
+  const gs = (st.guests ?? []).filter((g) => g.id !== "host");
+  const act = (action: string, id: string, ok: string) => call("/api/host/guest", { action, guest_id: id }, ok);
+  return (
+    <Card title={gs.length ? `Guests (${gs.length})` : "Guests"}>
+      {!gs.length && <p className="h-dim">Nobody has joined yet. Guests scan the code on the TV.</p>}
+      <ul className="h-list h-scroll">
         {gs.map((g) => (
           <li key={g.id}>
-            <div className="h-li-text">
-              <b>{g.name}</b>
-              <span className="h-dim">
-                {g.active ? "active" : "idle"} · {g.waiting} waiting{g.muted ? " · muted" : ""}{g.banned ? " · banned" : ""}
-              </span>
-            </div>
-            <div className="h-li-actions">
-              <button onClick={() => call("/api/host/guest", { action: g.muted ? "unmute" : "mute", guest_id: g.id })}>{g.muted ? "Unmute" : "Mute"}</button>
-              <button className="bad" onClick={() => (g.banned || confirm(`Ban ${g.name}? Their songs will be removed.`)) && call("/api/host/guest", { action: g.banned ? "unban" : "ban", guest_id: g.id })}>
-                {g.banned ? "Unban" : "Ban"}
+            <Text title={g.name} sub={[g.banned ? "banned" : g.muted ? "muted" : g.active ? "active" : "idle", g.waiting ? plural(g.waiting, "song") + " waiting" : ""].filter(Boolean).join(", ")} />
+            {!g.banned && (
+              <button className="h-act" onClick={() => act(g.muted ? "unmute" : "mute", g.id, g.muted ? `${g.name} can add songs again` : `${g.name} can't add songs for now`)} aria-label={`${g.muted ? "Unmute" : "Mute"} ${g.name}`}>
+                {g.muted ? "Unmute" : "Mute"}
               </button>
-            </div>
+            )}
+            {g.banned ? (
+              <button className="h-act" onClick={() => act("unban", g.id, `${g.name} is back in`)} aria-label={`Unban ${g.name}`}>
+                Unban
+              </button>
+            ) : (
+              <Sure label="Ban" sure="Sure?" name={g.name} onSure={() => act("ban", g.id, `${g.name} is out, and so are their songs`)} />
+            )}
           </li>
         ))}
       </ul>
-    </section>
+    </Card>
   );
 }
 
-function Rules({ st, call }: { st: PartyState; call: Call }) {
+function Rules({ st, call }: P) {
   const r = st.rules_full ?? {};
   const set = (patch: object) => call("/api/host/rules", { patch }, "Saved");
-  const num = (key: string, label: string, scale = 1, suffix = "") => (
-    <label className="h-field-row">
+  const num = (key: string, label: string, unit: string, scale: number, min: number, max: number) => (
+    <label className="h-rule">
       <span>{label}</span>
       <input
-        className="h-num"
+        className="field"
         type="number"
         inputMode="numeric"
+        min={min}
+        max={max}
         defaultValue={Math.round(Number(r[key]) / scale)}
         key={String(r[key])}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         onBlur={(e) => {
-          const v = Number(e.target.value) * scale;
-          if (v !== Number(r[key])) set({ [key]: v });
+          const was = Math.round(Number(r[key]) / scale);
+          const v = Math.max(min, Math.min(max, Math.round(Number(e.target.value))));
+          if (e.target.value.trim() === "" || !Number.isFinite(v)) e.target.value = String(was);
+          else {
+            e.target.value = String(v);
+            if (v !== was) void set({ [key]: v * scale });
+          }
         }}
       />
-      {suffix && <span className="h-dim">{suffix}</span>}
+      <span className="h-dim">{unit}</span>
     </label>
   );
   const toggle = (key: string, label: string) => (
-    <label className="h-field-row">
+    <label className="h-rule">
       <span>{label}</span>
-      <input type="checkbox" className="h-switch" checked={!!r[key]} onChange={(e) => set({ [key]: e.target.checked })} />
+      <input type="checkbox" role="switch" className="h-switch" checked={!!r[key]} onChange={(e) => set({ [key]: e.target.checked })} />
     </label>
   );
   return (
-    <section className="h-card">
-      <h2>Party rules</h2>
-      {num("max_waiting_per_guest", "Songs waiting per person")}
-      {num("max_song_seconds", "Max song length", 60, "min")}
-      {num("recent_played_block_minutes", "Block repeats for", 1, "min")}
-      {num("fairness_max_in_window", "Max songs per person in the top 5")}
-      <label className="h-field-row">
-        <span>Skip when more than</span>
-        <input
-          className="h-num"
-          type="number"
-          defaultValue={Math.round(Number(r.skip_threshold) * 100)}
-          key={String(r.skip_threshold)}
-          onBlur={(e) => set({ skip_threshold: Number(e.target.value) / 100 })}
-        />
-        <span className="h-dim">% vote</span>
-      </label>
-      {toggle("christmas_only", "Christmas only (banner)")}
-      {toggle("allow_downvotes", "Allow downvotes")}
+    <Card title="Party rules">
       {toggle("adds_paused", "Pause new requests")}
-    </section>
+      {toggle("allow_downvotes", "Allow votes down")}
+      {toggle("christmas_only", "Ask for Christmas songs only")}
+      {num("max_waiting_per_guest", "Songs waiting per person", "songs", 1, 1, 50)}
+      {num("fairness_max_in_window", "Per person in the top 5", "songs", 1, 1, 20)}
+      {num("max_song_seconds", "Longest song", "min", 60, 1, 60)}
+      {num("recent_played_block_minutes", "No repeats within", "min", 1, 0, 1440)}
+      {num("skip_threshold", "Skip a song at", "% votes", 0.01, 5, 100)}
+    </Card>
   );
 }
 
-function Filler({ st, call }: { st: PartyState; call: Call }) {
+function Filler({ st, call }: P) {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   return (
-    <section className="h-card">
-      <h2>Filler playlist</h2>
+    <Card title="Party playlist">
       <p className="h-dim">
-        Plays whenever the guest queue is empty. Now: {st.filler?.name ? `"${st.filler.name}" (${st.filler.count} songs ready)` : "none"}
+        Plays when nobody has a song waiting. {st.filler?.name ? `Now: "${st.filler.name}", ${plural(st.filler.count, "song")} ready.` : "None chosen yet."}
       </p>
-      <div className="h-row">
-        <input className="h-input" placeholder="Spotify or YouTube playlist link" value={url} onChange={(e) => setUrl(e.target.value)} />
-        <button
-          className="btn ghost"
-          disabled={!url || busy}
-          onClick={async () => {
-            setBusy(true);
-            const r = await call("/api/host/filler", { url });
-            if (r) setUrl("");
-            setBusy(false);
-          }}
-        >
-          {busy ? <span className="spinner" /> : "Use"}
+      <form
+        className="h-row"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!url.trim()) return;
+          setBusy(true);
+          if (await call("/api/host/filler", { url }, "Party playlist changed")) setUrl("");
+          setBusy(false);
+        }}
+      >
+        <input className="field" type="url" placeholder="Spotify or YouTube playlist link" aria-label="Playlist link" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <button className="btn ghost" aria-busy={busy}>
+          {busy ? <Spinner /> : "Use"}
         </button>
-      </div>
-    </section>
-  );
-}
-
-function Announce({ st, call }: { st: PartyState; call: Call }) {
-  const [text, setText] = useState(st.announcement);
-  return (
-    <section className="h-card">
-      <h2>Announcement</h2>
-      <p className="h-dim">Shown on the TV and on everyone's phone.</p>
-      <div className="h-row">
-        <input className="h-input" maxLength={140} placeholder="Dinner's ready! 🍽️" value={text} onChange={(e) => setText(e.target.value)} />
-        <button className="btn ghost" onClick={() => call("/api/host/announce", { text }, text ? "Announced" : "Cleared")}>
-          {text ? "Show" : "Clear"}
-        </button>
-      </div>
-    </section>
+      </form>
+    </Card>
   );
 }

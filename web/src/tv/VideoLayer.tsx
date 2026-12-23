@@ -142,7 +142,7 @@ export function VideoLayer({
       }
     }
     setGaveUpTick((x) => x + 1); // a video we'd given up on gets loaded again
-  }, [resync]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [resync]); // eslint-disable-line react/exhaustive-deps
 
   // create the player once
   useEffect(() => {
@@ -211,7 +211,7 @@ export function VideoLayer({
       p.loadVideoById({ videoId: wantId, startSeconds: Math.max(0, (video ? videoTime(video, getPos.current() + 0.4) : null) ?? 0) });
       p.mute();
     }
-  }, [wantId, video?.offset, isReady]);
+  }, [wantId, video?.offset, isReady]); // eslint-disable-line react/exhaustive-deps -- a new object for the same video must not reload it
 
   // sync loop
   useEffect(() => {

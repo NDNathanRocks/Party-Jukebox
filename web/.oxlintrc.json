@@ -1,0 +1,31 @@
+{
+  "plugins": ["react", "typescript", "unicorn", "oxc", "jsx-a11y", "import"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "react/react-in-jsx-scope": "off",
+    "import/no-unassigned-import": "off",
+
+    // These check that code is ready for the React Compiler, which this app doesn't use. The TV keeps its latest
+    // clock and settings in refs on purpose, so a 4 Hz sync loop never re-renders the screen.
+    "react/refs": "off",
+    "react/purity": "off",
+    "react/immutability": "off",
+    "react/set-state-in-effect": "off",
+    "react/memo-dependencies": "off",
+    "react/exhaustive-effect-dependencies": "off",
+
+    // Matters of taste. role="status" and role="group" are correct and better supported than <output>/<fieldset> here.
+    "jsx-a11y/prefer-tag-over-role": "off",
+    // a checkbox's own checked state is what role="switch" reports
+    "jsx-a11y/role-has-required-aria-props": "off",
+    // the live socket relies on on* handlers being replaceable
+    "unicorn/prefer-add-event-listener": "off",
+    "unicorn/consistent-function-scoping": "off",
+    // toSorted() is missing on the older browsers in TVs
+    "unicorn/no-array-sort": "off",
+    // the name page and the PIN page have one field each
+    "jsx-a11y/no-autofocus": "off"
+  }
+}

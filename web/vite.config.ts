@@ -11,5 +11,6 @@ export default defineConfig({
       "/ws": { target: "ws://127.0.0.1:8000", ws: true },
     },
   },
-  build: { target: "es2019", sourcemap: false, chunkSizeWarningLimit: 300 },
+  // Older TVs run old browsers: keep the output conservative.
+  build: { target: ["es2020", "chrome87", "safari14"], sourcemap: false, chunkSizeWarningLimit: 300 },
 });

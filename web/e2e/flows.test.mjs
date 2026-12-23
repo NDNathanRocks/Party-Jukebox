@@ -1,0 +1,136 @@
+// The core flows, in a real browser, with several devices at once.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { startParty, titles, until } from "./party.mjs";
+
+let party;
+before(async () => (party = await startParty()));
+after(() => party?.stop());
+
+test("a guest joins, finds a song, adds it and sees it in the queue; the TV hears about it", async () => {
+  const tv = await party.open("/tv", { width: 1920, height: 1080 });
+  await tv.getByText("Scan to add a song").waitFor();
+  const farah = await party.guest("Farah");
+  await farah.getByRole("button", { name: "Add a song" }).click();
+  await farah.getByRole("searchbox").fill("toxic");
+  await farah.getByRole("button", { name: /^Add Toxic by/ }).click();
+  await farah.locator(".strip.fresh", { hasText: "Toxic" }).waitFor();
+  await tv.locator(".tv-toast", { hasText: "Toxic" }).waitFor();
+  await farah.getByRole("button", { name: /My songs/ }).click();
+  await farah.getByText(/Plays in about \d+ min/).waitFor();
+  await farah.getByRole("button", { name: "Remove Toxic" }).click();
+  await farah.getByRole("heading", { name: "No songs waiting" }).waitFor();
+});
+
+test("votes from two phones reorder everyone's queue, the TV's too", async () => {
+  const [gus, hana, tv] = await Promise.all([party.guest("Gus"), party.guest("Hana"), party.open("/tv", { width: 1920, height: 1080 })]);
+  const song = (await titles(gus)).at(-1);
+  const up = (p) => p.locator(".strip", { hasText: song }).getByRole("button", { name: /Vote up/ });
+  const was = (await titles(gus)).indexOf(song);
+  await Promise.all([up(gus).click(), up(hana).click()]);
+  await until("the song to move up", async () => (await titles(gus)).indexOf(song) < was);
+  await until("both votes to count", async () => (await up(hana).innerText()).trim() === "2");
+  assert.equal(await up(gus).getAttribute("aria-pressed"), "true");
+  await until("the TV to agree", async () => (await titles(tv)).join() === (await titles(gus)).slice(0, 5).join());
+  await up(gus).click(); // a second tap takes it back
+  await until("the vote to be taken back", async () => (await up(hana).innerText()).trim() === "1");
+});
+
+test("a phone that drops out mid-party says so, keeps its queue, and catches up", async () => {
+  const [ivy, jo] = await Promise.all([party.guest("Ivy"), party.guest("Jo")]);
+  await ivy.context().setOffline(true);
+  await ivy.getByText("No connection. This is the queue as we last saw it.").waitFor();
+  assert.ok((await titles(ivy)).length > 3);
+  const song = (await titles(jo))[3];
+  const down = jo.locator(".strip", { hasText: song }).getByRole("button", { name: "Vote down" });
+  await down.click();
+  await until("Jo's vote", async () => (await down.getAttribute("aria-pressed")) === "true");
+  await ivy.context().setOffline(false);
+  await ivy.getByText("No connection.").waitFor({ state: "detached" });
+  await until("Ivy to catch up", async () => (await titles(ivy)).join() === (await titles(jo)).join());
+});
+
+test("a server restart keeps the queue, the guests and whose song is whose", async () => {
+  const kim = await party.guest("Kim");
+  await kim.getByRole("button", { name: "Add a song" }).click();
+  await kim.getByRole("searchbox").fill("valerie");
+  await kim.getByRole("button", { name: /^Add Valerie by/ }).click();
+  await kim.locator(".strip", { hasText: "Valerie" }).getByText("you").waitFor();
+  const had = (await titles(kim)).toSorted();
+  await kim.waitForTimeout(3500); // the backup goes to the party PC every 3 seconds
+  await party.do("restart");
+  await until("the party to come back", async () => (await titles(kim)).toSorted().join() === had.join(), 20_000);
+  await kim.locator(".strip", { hasText: "Valerie" }).getByText("you").waitFor();
+});
+
+test("the host signs in, runs the music and the TV, and is asked for the PIN again when signed out", async () => {
+  const [host, lee, tv] = await Promise.all([party.open("/host"), party.guest("Lee"), party.open("/tv", { width: 1920, height: 1080 })]);
+  await host.getByLabel("Host PIN").fill("nope");
+  await host.getByRole("button", { name: "Unlock" }).click();
+  await host.getByRole("alert").getByText(/PIN/).waitFor();
+  await host.getByLabel("Host PIN").fill("demo");
+  await host.getByRole("button", { name: "Unlock" }).click();
+  await host.getByRole("button", { name: "Pause" }).click();
+  await host.getByRole("button", { name: "Play", exact: true }).click();
+  await host.getByRole("button", { name: "Pause" }).waitFor();
+
+  await host.getByLabel(/Search for a song/).fill("africa");
+  await host.getByRole("button", { name: "Find" }).click();
+  await host.getByRole("button", { name: "Play Africa next" }).click();
+  await until("Africa to go to the top", async () => (await titles(lee)).slice(0, 2).includes("Africa"));
+
+  await host.getByRole("button", { name: "TV", exact: true }).click();
+  await host.getByLabel("Announcement").fill("Cake time");
+  await host.getByRole("button", { name: "Show", exact: true }).click();
+  await Promise.all([tv.getByText("Cake time").waitFor(), lee.getByText("Cake time").waitFor()]);
+  await host.getByRole("button", { name: "Take it down" }).click();
+  await lee.getByText("Cake time").waitFor({ state: "detached" });
+  await host.getByRole("button", { name: "Party info" }).click();
+  await tv.locator(".tv-info").waitFor();
+  await host.getByRole("button", { name: "Video and lyrics" }).click();
+
+  await host.getByRole("button", { name: "Party", exact: true }).click();
+  await host.getByRole("button", { name: "Ban Lee" }).click(); // asks first
+  await host.getByRole("button", { name: "Yes, ban Lee" }).click();
+  await lee.getByText("The host has removed you from the jukebox.").waitFor();
+
+  await host.evaluate(() => localStorage.setItem("jukebox.host", "host.99999999999.forged"));
+  await host.reload();
+  await host.getByText("You've been signed out. Enter the PIN to get back in.").waitFor();
+});
+
+test("when a guest's song starts, their record gets the TV for a moment", async () => {
+  const tv = await party.open("/tv", { width: 1920, height: 1080 });
+  await tv.locator(".tv-np").waitFor();
+  await party.do("skip-to 3");
+  await tv.locator(".tv-spot").getByText(/'s pick/).waitFor({ timeout: 15_000 });
+  await tv.locator(".tv-spot").waitFor({ state: "detached" });
+});
+
+test("a phone says so when the search fails, and trying again works", async () => {
+  const mo = await party.guest("Mo");
+  await mo.route("**/api/search*", (r) => r.abort());
+  await mo.getByRole("button", { name: "Add a song" }).click();
+  await mo.getByRole("searchbox").fill("abba");
+  await mo.getByRole("heading", { name: "That search didn't go through" }).waitFor();
+  await mo.unroute("**/api/search*");
+  await mo.getByRole("button", { name: "Search again" }).click();
+  await mo.getByText("Dancing Queen").waitFor();
+});
+
+test("clearing the box wins over an answer still on its way", async () => {
+  const nia = await party.guest("Nia");
+  await nia.route("**/api/search*", async (r) => {
+    await new Promise((t) => setTimeout(t, 900));
+    await r.continue().catch(() => {});
+  });
+  await nia.getByRole("button", { name: "Add a song" }).click();
+  await nia.getByRole("searchbox").fill("abba");
+  await nia.waitForTimeout(600);
+  await nia.getByRole("button", { name: "Clear" }).click();
+  await nia.waitForTimeout(1200);
+  assert.equal(await nia.locator(".strip").count(), 0);
+  await nia.getByRole("heading", { name: "Three ways to add music" }).waitFor();
+});
+
+test("no page threw an error or was blocked by the security policy", () => assert.deepEqual(party.problems, []));

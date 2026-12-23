@@ -1,5 +1,6 @@
 // Time-synced lyrics: current line highlighted, smooth scroll, word-by-word where available.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { IconNote } from "../shared/icons";
 import type { LyricLine, Media } from "../shared/types";
 
 const LEAD = 0.25; // show a line slightly before it's sung
@@ -38,7 +39,7 @@ export function Lyrics({
   }, [hasWords, lines]);
 
   if (!lyr) return null;
-  if (lyr.instrumental) return <div className={`tv-lyrics ${big ? "big" : ""}`}><div className="tv-instrumental">♪ Instrumental</div></div>;
+  if (lyr.instrumental) return <div className={`tv-lyrics ${big ? "big" : ""}`}><div className="tv-instrumental"><IconNote /> Instrumental</div></div>;
   if (lines?.length) return <Synced lines={lines} view={view} big={big} />;
   if (lyr.plain) return <Plain text={lyr.plain} pos={view.sec} duration={duration} big={big} />;
   return null;
@@ -73,7 +74,7 @@ const Line = memo(function Line({ line, cls, opacity, sung }: { line: LyricLine;
               {w.w}{" "}
             </span>
           ))
-        : line.text || "♪"}
+        : line.text || <IconNote />}
     </p>
   );
 });

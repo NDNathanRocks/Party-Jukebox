@@ -1,5 +1,5 @@
 // A strand of warm string lights hanging across the top of the screen.
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 
 const COLORS = ["#F2C14E", "#C8473D", "#FFE9B8", "#7FB58F"];
 
@@ -52,7 +52,7 @@ export function Garland({ count = 18, twinkle = false, height = 46 }: { count?: 
               <i
                 key={i}
                 className="glow"
-                style={{ left: `${(b.x / width) * 100}%`, top: `${((b.y + 9) / height) * 100}%`, ["--c" as any]: b.color }}
+                style={{ left: `${(b.x / width) * 100}%`, top: `${((b.y + 9) / height) * 100}%`, "--c": b.color } as CSSProperties}
               />
             ))}
         </span>

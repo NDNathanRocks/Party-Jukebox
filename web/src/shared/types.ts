@@ -84,6 +84,8 @@ export interface PlayerStatus {
   host_paused?: boolean;
   last_error?: string;
   online?: boolean;
+  /** what the host last set, or null */
+  volume?: number | null;
 }
 
 export interface PartyState {
@@ -112,6 +114,7 @@ export interface PartyState {
   me?: { name: string; muted: boolean; banned: boolean; waiting: number } | null;
   media?: Media | null;
   // host only
+  pin_is_published?: boolean;
   rules_full?: Record<string, number | boolean | string>;
   guests?: { id: string; name: string; muted: boolean; banned: boolean; active: boolean; waiting: number }[];
   filler?: { name: string; url: string; count: number };
