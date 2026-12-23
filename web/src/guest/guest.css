@@ -98,6 +98,7 @@
 .g-skip small {
   font-size: var(--t-xs);
   font-weight: 600;
+  white-space: nowrap;
 }
 .g-skip.on {
   border-color: var(--blush);
@@ -105,6 +106,21 @@
 .g-react {
   display: flex;
   gap: 6px;
+  margin-top: 8px;
+}
+.g-wait i {
+  display: block;
+  animation: breathe 1.6s ease-in-out infinite alternate;
+}
+.g-wait .g-np-text i {
+  width: min(200px, 90%);
+  height: 18px;
+  border-radius: var(--r-xs);
+  background: var(--pine-2);
+}
+.g-wait .g-np-text i + i {
+  width: min(110px, 50%);
+  height: 14px;
   margin-top: 8px;
 }
 .g-react-btn {

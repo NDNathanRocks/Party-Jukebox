@@ -7,6 +7,7 @@ import { Qr } from "../shared/Qr";
 import type { Media, NowPlaying, PartyEvent, PosMsg, QueueItem, TvStatus } from "../shared/types";
 import { useFlip } from "../shared/motion";
 import { Art, Record } from "../shared/ui";
+import { Ambient } from "./Ambient";
 import { Lyrics } from "./Lyrics";
 import { VideoLayer } from "./VideoLayer";
 import "./tv.css";
@@ -188,7 +189,7 @@ export default function Tv() {
   return (
     <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}`} onDoubleClick={enterFullscreen}>
       {/* background: ambient art, then the synced music video on top */}
-      <div className="tv-ambient" style={{ backgroundImage: np?.thumbnail ? `url(${np.thumbnail})` : undefined }} aria-hidden />
+      <Ambient src={np?.thumbnail} />
       <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getVideoPos} playing={playing} enabled={showVideo} onShowing={setVideoOn}
                   onStatus={setVideoStatus} resync={resync} />
       <div className="tv-scrim" aria-hidden />
@@ -205,10 +206,10 @@ export default function Tv() {
           )}
 
           <aside className="tv-side">
-            <div className="tv-qr-card">
+            <div className={`tv-qr-card${st && !upNext.length ? " big" : ""}`}>
               <Qr value={joinUrl} className="tv-qr" />
               <div className="tv-qr-text">
-                <b>Scan to add a song</b>
+                <b>{st && !upNext.length ? "Scan to add the next song" : "Scan to add a song"}</b>
                 <span>{joinUrl.replace(/^https?:\/\//, "")}</span>
               </div>
             </div>
@@ -305,7 +306,7 @@ function UpNext({ items }: { items: QueueItem[] }) {
               <div className="strip-title">{q.title}</div>
               <div className="strip-sub">
                 {q.added_by && <b>{q.added_by}</b>}
-                {q.added_by ? " · " : ""}
+                {q.added_by && q.artist ? " · " : ""}
                 {q.artist}
               </div>
             </div>

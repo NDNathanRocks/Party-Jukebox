@@ -11,7 +11,24 @@ export function NowPlaying({ st, offset, onErr, say }: { st: PartyState | null; 
   useTick(1000);
   const [busy, setBusy] = useState(false);
   const np = st?.now_playing;
-  if (!st) return <div className="g-np g-np-wait" aria-hidden />;
+  if (!st)
+    return (
+      // the same shape as the real thing, so nothing jumps when it arrives
+      <>
+        <div className="g-np g-wait" aria-hidden>
+          <Record id="wait" spinning={false} />
+          <div className="g-np-text">
+            <i />
+            <i />
+          </div>
+        </div>
+        <div className="g-react g-wait" aria-hidden>
+          {REACTIONS.map(([e]) => (
+            <i key={e} className="g-react-btn" />
+          ))}
+        </div>
+      </>
+    );
   if (!np)
     return (
       <div className="g-np">
@@ -58,8 +75,8 @@ export function NowPlaying({ st, offset, onErr, say }: { st: PartyState | null; 
         <span>Skip</span>
         <small>
           {np.skip_votes} of {np.skip_needed}
-          <span className="sr-only"> votes</span>
         </small>
+        <span className="sr-only">votes</span>
       </button>
       <div className="g-progress">
         <span className="sr-only">

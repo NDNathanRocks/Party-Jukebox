@@ -43,7 +43,7 @@ export function QueueView({ st, votes, fresh, onVote, onAdd }: Props) {
       <div className="g-head">
         <h2>Up next</h2>
         <span>
-          {plural(st.queue.length, "song")}, {mins} min
+          {plural(st.queue.length, "song")}, {mins < 100 ? `${mins} min` : `${Math.floor(mins / 60)} h ${mins % 60} min`}
         </span>
       </div>
       <ol className="strips" ref={list}>
@@ -72,7 +72,7 @@ function QueueStrip({ q, pos, my, fresh, canDown, onVote }: { q: QueueItem; pos:
           {q.artist}
           {who && (
             <>
-              {" · "}
+              {q.artist ? " · " : ""}
               <b>{who}</b>
             </>
           )}
@@ -82,7 +82,7 @@ function QueueStrip({ q, pos, my, fresh, canDown, onVote }: { q: QueueItem; pos:
       {fixed ? (
         <span className="strip-end">
           {q.locked && <b>Next</b>}
-          {fmtTime(q.duration)}
+          {q.duration ? fmtTime(q.duration) : null}
         </span>
       ) : (
         <div className="keys" role="group" aria-label={`Vote on ${q.title}`}>
