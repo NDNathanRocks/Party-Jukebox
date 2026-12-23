@@ -9,7 +9,7 @@ These are the calls made while building overnight (Dec 13), each with the reason
   1. The home agent sends `GET /healthz` every 4 minutes and holds a WebSocket open, so **the server stays awake while the agent runs**. Start the agent (or let it auto-start) a while before guests arrive.
   2. The launch checklist has you open the TV page early, which also warms the server.
 - **Free-tier hours:** 750 instance-hours a month. One service running 24/7 in December uses 744, so it fits. If another free service in the workspace also stays awake all month, stop the agent when there's no party.
-- **No disk on the free tier, so restarts are survivable instead:** every few seconds the server pushes a full snapshot of the party (guests, queue, votes, rules, history, filler) to the agent, which writes it to `%LOCALAPPDATA%\PartyJukebox\agent-state\snapshot.json` (outside OneDrive; the big filler playlist is only resent when it changes). If the server restarts or redeploys, it comes back empty, the agent reconnects and offers the snapshot, and the server restores it. Guests keep their identity because it's stored on their phone. The simulation tests this.
+- **No disk on the free tier, so restarts are survivable instead:** within a quarter second of any change (3 seconds for votes) the server pushes a full snapshot of the party (guests, queue, votes, rules, history, filler) to the agent, which writes it to `%LOCALAPPDATA%\PartyJukebox\agent-state\snapshot.json` (outside OneDrive; the big filler playlist is only resent when it changes). If the server restarts or redeploys, it comes back empty, the agent reconnects and offers the snapshot, and the server restores it. Guests keep their identity because it's stored on their phone. The simulation tests this.
 - **Single process, in-memory state.** For 25 guests this is simpler and faster than a database, and the snapshot covers durability. Don't scale the service past 1 instance.
 
 ## Playback (Pear Desktop)
@@ -162,3 +162,7 @@ and every skip pressed Pear's own "next", which just moved autoplay along.
   moment a song changed, on integrated graphics. The art is now drawn on a 64x36 canvas and stretched: 112 fps or more.
 - **Look:** a jukebox. Songs are paper title strips, votes are keys that light, now playing is a record in its sleeve.
   The tokens are in `web/src/shared/base.css`; [DESIGN.md](DESIGN.md) says how they're meant to be used.
+- **What the host does after a restart beats the backup.** Rules, the announcement, the backup plan, the party playlist
+  and bans that the host changed before the party PC was back are kept; everything else comes from the backup.
+- **The shared cap on wrong PINs doesn't apply to the party PC's own address**, or to one that signed in before. Without
+  that, anyone could lock the host out by guessing. The cap per address still applies to everyone.

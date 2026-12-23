@@ -6,7 +6,7 @@ The agent connects to `wss://<server>/ws/agent` with `Authorization: Bearer <AGE
 
 | type | fields | when |
 |---|---|---|
-| `hello` | `agent_version`, `player` (`pear` or `mock`), `player_connected`, `snapshot` (last saved party or null), `played_offline` (ids of songs it played on its own while cut off) | first message after connecting |
+| `hello` | `agent_version`, `player` (`pear` or `mock`), `player_connected`, `snapshot` (last saved party or null), `played_offline` (ids of songs that started since it last heard from the server) | first message after connecting |
 | `player_status` | `connected` | Pear came up or went down |
 | `track` | `video_id`, `title`, `artist`, `duration`, `album`, `thumbnail`, `position`, `is_playing` | a new song started (or re-announced after a reconnect) |
 | `position` | `position`, `is_playing`, `seeked?` | about once a second, and on play/pause/seek |
@@ -19,7 +19,7 @@ The agent connects to `wss://<server>/ws/agent` with `Authorization: Bearer <AGE
 | type | fields | meaning |
 |---|---|---|
 | `cmd` | `id`, `action`, `args` | `queue_next` / `play_now` (`video_id`, `title`, `artist`, `duration`), `next`, `play`, `pause`, `volume` (`volume`), `seek` (`seconds`) |
-| `snapshot` | `data` | full party state; the agent saves it to `%LOCALAPPDATA%\PartyJukebox\agent-state\snapshot.json`. `filler` may be `{"same": true, "index": n}`, meaning "keep the playlist you have, at index n" |
+| `snapshot` | `data` | full party state, sent within a quarter second of a change (3 s for votes); the agent saves it to `%LOCALAPPDATA%\PartyJukebox\agent-state\snapshot.json`. `filler` may be `{"same": true, "index": n}`, meaning "keep the playlist you have, at index n" |
 | `next_hint` | `track` or null, `tracks` (the next dozen, in order) | what should play if the agent has to decide alone (cloud unreachable). Agents before 1.1 only read `track` |
 | `rpc` | `id`, `method`, `args` | catalogue fallback: `search_songs`, `search_videos`, `get_video`, `get_playlist` |
 | `ping` | `t` | heartbeat every 15 seconds; the server drops an agent that's silent for 45 seconds |
