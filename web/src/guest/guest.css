@@ -9,7 +9,7 @@
   position: sticky;
   top: 0;
   z-index: 10;
-  padding: calc(32px + env(safe-area-inset-top)) max(12px, calc(50% - 328px)) 10px;
+  padding: calc(32px + env(safe-area-inset-top)) max(var(--s-3), calc(50% - 328px)) 10px;
   background: var(--pine);
   box-shadow: 0 6px 18px var(--dark);
 }
@@ -22,7 +22,7 @@
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 4px 12px;
+  gap: var(--s-1) var(--s-3);
   min-height: 76px;
   padding-bottom: 10px;
 }
@@ -106,7 +106,7 @@
 .g-react {
   display: flex;
   gap: 6px;
-  margin-top: 8px;
+  margin-top: var(--s-2);
 }
 .g-wait i {
   display: block;
@@ -121,7 +121,7 @@
 .g-wait .g-np-text i + i {
   width: min(110px, 50%);
   height: 14px;
-  margin-top: 8px;
+  margin-top: var(--s-2);
 }
 .g-react-btn {
   position: relative;
@@ -158,13 +158,13 @@
   gap: 6px;
   max-width: 680px;
   margin: 0 auto;
-  padding: 12px 12px 0;
+  padding: var(--s-3) var(--s-3) 0;
 }
 .g-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--s-3);
   padding: 10px 14px;
   font-size: var(--t-sm);
   border-radius: var(--r-xs);
@@ -179,7 +179,7 @@
 .g-main {
   max-width: 680px;
   margin: 0 auto;
-  padding: 16px 12px 24px;
+  padding: var(--s-4) var(--s-3) var(--s-5);
 }
 .g-view {
   animation: g-view 220ms var(--ease);
@@ -239,12 +239,12 @@
 .g-empty {
   max-width: 34rem;
   margin: 0 auto;
-  padding: 44px 16px;
+  padding: 44px var(--s-4);
   text-align: center;
   color: var(--sage);
 }
 .g-empty h2 {
-  margin-bottom: 8px;
+  margin-bottom: var(--s-2);
   font: 400 var(--t-xl) / 1.15 var(--serif);
   color: var(--frost);
 }
@@ -256,7 +256,7 @@
   display: block;
   width: 210px;
   height: 52px;
-  margin: 0 auto 24px;
+  margin: 0 auto var(--s-5);
   border: 1.5px dashed var(--line-2);
   border-radius: var(--r-xs);
   background: var(--pine);
@@ -289,7 +289,7 @@
 .g-search {
   position: relative;
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
 }
 .g-search .field {
   min-height: 52px;
@@ -325,7 +325,7 @@
   white-space: nowrap;
 }
 .g-hint {
-  margin: 10px 2px 12px;
+  margin: 10px 2px var(--s-3);
   font-size: var(--t-sm);
   color: var(--sage);
 }
@@ -334,7 +334,7 @@
   transition: opacity var(--quick) 150ms;
 }
 .g-add .strips {
-  margin-top: 12px;
+  margin-top: var(--s-3);
 }
 .g-help {
   margin-top: 22px;
@@ -368,7 +368,7 @@
   place-items: center;
   width: 26px;
   height: 26px;
-  margin-left: 4px;
+  margin-left: var(--s-1);
   flex: none;
   border: 2px solid currentColor;
   border-radius: var(--r-xs);
@@ -383,7 +383,7 @@
   z-index: 3;
   bottom: calc(66px + env(safe-area-inset-bottom));
   margin: 0 -4px;
-  padding: 22px 4px 18px;
+  padding: 22px var(--s-1) 18px;
   background: linear-gradient(transparent, var(--evergreen) 22px);
 }
 .g-sticky .btn {
@@ -400,9 +400,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--s-2);
   min-height: 48px;
-  margin-bottom: 12px;
+  margin-bottom: var(--s-3);
   color: var(--sage);
 }
 .g-me b {
@@ -426,7 +426,7 @@
   z-index: 20;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  padding: 7px max(8px, calc(50% - 330px)) calc(7px + env(safe-area-inset-bottom));
+  padding: 7px max(var(--s-2), calc(50% - 330px)) calc(7px + env(safe-area-inset-bottom));
   background: var(--pine);
   box-shadow: 0 -6px 18px var(--dark);
 }
@@ -524,7 +524,7 @@
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 60px 24px 40px;
+  padding: 60px var(--s-5) var(--s-6);
   overflow: hidden;
 }
 .g-bigdisc {
@@ -561,7 +561,7 @@
   position: relative;
   display: block;
   margin-top: 14px;
-  padding: 11px 16px 9px;
+  padding: 11px var(--s-4) 9px;
   border-radius: var(--r-xs);
   background: var(--paper);
   box-shadow: var(--e-2);
@@ -612,7 +612,7 @@
 .g-still {
   width: 128px;
   height: 128px;
-  margin: 0 auto 8px;
+  margin: 0 auto var(--s-2);
   border-radius: 50%;
   background:
     radial-gradient(circle, var(--pine) 0 3.5%, var(--sage) 4% 9%, var(--pine-3) 9.5% 32%, transparent 33%),
@@ -635,7 +635,7 @@
   .strip {
     min-height: 74px;
     gap: 14px;
-    padding: 10px 14px 10px 12px;
+    padding: 10px 14px 10px var(--s-3);
   }
   .strip-art .art {
     width: 52px;
@@ -665,7 +665,7 @@
     grid-template-columns: minmax(300px, 360px) minmax(0, 720px);
     justify-content: center;
     gap: 0 48px;
-    padding: 0 32px 40px;
+    padding: 0 32px var(--s-6);
   }
   .g-stage {
     position: sticky;
@@ -673,7 +673,7 @@
     align-self: start;
     height: 100dvh;
     max-height: 860px;
-    padding: 96px 0 40px;
+    padding: 96px 0 var(--s-6);
     background: none;
     box-shadow: none;
   }
@@ -693,7 +693,7 @@
   }
   .g-stage .record {
     --size: min(268px, 34dvh);
-    margin-bottom: 24px;
+    margin-bottom: var(--s-5);
   }
   .g-np-title {
     font-size: 1.875rem;
@@ -713,12 +713,12 @@
     display: flex;
     justify-content: center;
     align-items: baseline;
-    gap: 8px;
+    gap: var(--s-2);
     width: 100%;
     height: 48px;
     line-height: 46px;
     font-size: var(--t-md);
-    margin-top: 16px;
+    margin-top: var(--s-4);
   }
   .g-room {
     padding-top: 84px;
@@ -741,7 +741,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: var(--s-2);
     min-height: 46px;
     font-size: var(--t-md);
   }
@@ -771,26 +771,26 @@
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     align-items: start;
-    gap: 0 40px;
+    gap: 0 var(--s-6);
   }
   .g-banners {
     grid-column: 1 / -1;
     width: 100%;
-    margin-bottom: 8px;
+    margin-bottom: var(--s-2);
   }
   .g-side {
     position: sticky;
     top: 84px;
     max-height: calc(100dvh - 100px);
     overflow-y: auto;
-    padding: 3px 3px 24px;
+    padding: 3px 3px var(--s-5);
     margin: -3px;
     scrollbar-width: thin;
     scrollbar-color: var(--pine-2) transparent;
   }
   .g-side .g-tabs {
     grid-template-columns: 1fr 1fr;
-    margin-bottom: 16px;
+    margin-bottom: var(--s-4);
     z-index: 4;
   }
   .g-side .g-tabs[data-on="add"] .g-tabs-lamp {

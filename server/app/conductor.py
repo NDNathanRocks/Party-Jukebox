@@ -242,7 +242,7 @@ class Conductor:
             self.skip_for = None
         if np.source == "external" and self.external_since and now - self.external_since > 2:
             # Autoplay sneaking in after our song. Anything of ours wins: guests' songs, else the party playlist.
-            if self.engine.next_hint() is None:
+            if not self.engine.next_hints(1):
                 self.external_since = None  # nothing of ours to play: let it run
             elif await self._start_something("autoplay replaced"):
                 self.external_since = None

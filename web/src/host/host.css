@@ -21,7 +21,7 @@
 }
 .h-link {
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 var(--s-2);
   font-weight: 700;
   color: var(--gold);
   text-decoration: underline;
@@ -47,13 +47,13 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 4px 20px;
+  gap: var(--s-1) 20px;
   margin-bottom: 14px;
 }
 .h-status ul {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 18px;
+  gap: var(--s-1) 18px;
 }
 .h-status li {
   display: flex;
@@ -93,8 +93,8 @@
   z-index: 10;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  margin: 0 -14px 12px;
+  gap: var(--s-1);
+  margin: 0 -14px var(--s-3);
   padding: calc(6px + env(safe-area-inset-top)) 14px 6px;
   background: var(--evergreen);
 }
@@ -121,15 +121,15 @@
 .h-cols,
 .h-col {
   display: grid;
-  gap: 12px;
+  gap: var(--s-3);
   align-content: start;
   min-width: 0;
 }
 .h-card {
   display: grid;
-  gap: 12px;
+  gap: var(--s-3);
   min-width: 0;
-  padding: 16px;
+  padding: var(--s-4);
   border-radius: var(--r-sm);
   background: var(--pine);
 }
@@ -154,7 +154,7 @@
 }
 .h-row {
   display: flex;
-  gap: 8px;
+  gap: var(--s-2);
 }
 .h-row .btn {
   flex: none;
@@ -184,7 +184,7 @@
   display: grid;
   grid-template-columns: auto 1fr minmax(3.6em, auto);
   align-items: center;
-  gap: 12px;
+  gap: var(--s-3);
   font-weight: 600;
 }
 .h-volume input {
@@ -201,7 +201,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-2);
   min-height: 60px;
   padding: 7px 0;
   border-top: 1px solid var(--line);
@@ -213,7 +213,7 @@
 .h-list .art {
   width: 44px;
   height: 44px;
-  margin-right: 4px;
+  margin-right: var(--s-1);
 }
 .h-scroll {
   max-height: 420px;
@@ -238,7 +238,7 @@
   flex: none;
   min-width: 52px;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 var(--s-3);
   border-radius: var(--r-xs);
   background: var(--felt);
   font-weight: 600;
@@ -265,7 +265,7 @@
 }
 .h-choice button {
   min-height: 46px;
-  padding: 0 8px;
+  padding: 0 var(--s-2);
   border-radius: var(--r-xs);
   background: var(--felt);
   font-weight: 600;
@@ -433,9 +433,9 @@
   }
   .h-cols {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
+    gap: var(--s-4);
   }
   .h-col {
-    gap: 16px;
+    gap: var(--s-4);
   }
 }

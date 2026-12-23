@@ -436,13 +436,6 @@ class PartyEngine:
         self._changed()
         return np
 
-    def track_stopped(self) -> None:
-        if self.now_playing:
-            self._archive(self.now_playing, self.clock())
-        self.now_playing = None
-        self.skip_votes.clear()
-        self._changed()
-
     def _archive(self, np: NowPlaying, now: float) -> None:
         self.history.append(HistoryEntry(np.track, np.guest_id, np.source, now))
         if len(self.history) > HISTORY_KEEP:
@@ -542,17 +535,6 @@ class PartyEngine:
             "filler_name": self.filler.name,
             "recent": recent,
         }
-
-    def next_hint(self) -> Track | None:
-        """What should play next if the player had to decide on its own (cloud unreachable)."""
-        if self.locked_next:
-            return self.locked_next.track
-        if self.locked_filler:
-            return self.locked_filler
-        ordered = self.ordered_queue()
-        if ordered:
-            return ordered[0].track
-        return self.filler.peek()
 
     def next_hints(self, n: int = 12) -> list[Track]:
         """The next songs in order, guests' first and then the party playlist: enough for the agent to carry

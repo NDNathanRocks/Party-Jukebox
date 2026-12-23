@@ -61,8 +61,6 @@
 
   --r-xs: 4px; /* paper and keys: cut, not moulded */
   --r-sm: 8px;
-  --r-md: 14px;
-  --r-lg: 22px;
   --r-full: 999px;
 
   --e-1: 0 2px 5px rgba(3, 12, 8, 0.35);
@@ -407,7 +405,7 @@ button:disabled {
   top: -1px;
   left: -1px;
   min-width: 20px;
-  padding: 0 4px;
+  padding: 0 var(--s-1);
   font-size: var(--t-xs);
   line-height: 19px;
   text-align: center;
@@ -448,7 +446,7 @@ button:disabled {
 .strip-end {
   flex: none;
   max-width: 6.5em;
-  padding-right: 4px;
+  padding-right: var(--s-1);
   font-size: var(--t-xs);
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -527,10 +525,10 @@ button:disabled {
 }
 .key.up {
   min-width: 54px;
-  padding: 0 8px 0 5px;
+  padding: 0 var(--s-2) 0 5px;
 }
 .key.word {
-  padding: 0 12px;
+  padding: 0 var(--s-3);
   font-size: var(--t-sm);
 }
 .key:active:not(:disabled),
