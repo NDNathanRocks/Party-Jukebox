@@ -46,7 +46,9 @@ class Conductor:
         self._skip_lock = asyncio.Lock()
         self.handed_at = 0.0
         self.last_cmd_at = 0.0
-        self.host_paused = False
+        self._pausing = False  # a Pause is on its way to the player
+        self.empty_since: float | None = None  # the player says it has no song loaded (it was restarted)
+        self.was_playing = False  # the player went away mid-song: it should be playing when it's back
         self.volume: int | None = None  # what the host last set (the player doesn't tell us)
         self.media: dict[str, Any] = {}  # media for the current track (lyrics, video)
         self.media_cache: dict[str, dict[str, Any]] = {}
@@ -60,6 +62,14 @@ class Conductor:
         self._tasks: set[asyncio.Task] = set()
 
     # ------------------------------------------------------------ helpers
+    @property
+    def host_paused(self) -> bool:
+        return self.engine.host_paused
+
+    @host_paused.setter
+    def host_paused(self, paused: bool) -> None:
+        self.engine.set_paused(paused)
+
     def _spawn(self, coro) -> None:
         t = asyncio.create_task(coro)
         self._tasks.add(t)
@@ -91,19 +101,27 @@ class Conductor:
             was = self.link.player_connected
             self.link.player_connected = bool(msg.get("connected"))
             if was and not self.link.player_connected:
-                # The player went away; anything we handed may never play. Keep it safe.
+                self.player_gone()
+                # Anything we handed may never play. Keep it safe.
                 self._release_handed()
             self.notify()
+        elif t == "empty":
+            self.player_is_empty()
         elif t == "track":
             await self.on_track(msg)
+            self._heard_from_player(bool(msg.get("is_playing", True)))
         elif t == "position":
             np = self.engine.now_playing
             prev = np.is_playing if np else None
             playing = msg.get("is_playing")
             self.engine.update_position(float(msg.get("position") or 0),
                                         bool(playing) if playing is not None else None)
+            if np and prev is False and np.is_playing:
+                self._resumed_there()
             if np and (prev != np.is_playing or msg.get("seeked")):
                 self.notify()
+            if np:
+                self._heard_from_player(np.is_playing)
             if np and self.emit:
                 await self.emit({"type": "pos", "video_id": np.track.video_id, "position": np.position,
                                  "position_at": np.position_at, "is_playing": np.is_playing,
@@ -115,6 +133,39 @@ class Conductor:
             if np:
                 np.is_playing = False
                 self.notify()
+
+    def player_gone(self) -> None:
+        np = self.engine.now_playing
+        self.was_playing = bool(np and np.is_playing and not self.host_paused)
+        self.empty_since = None
+
+    def player_is_empty(self) -> None:
+        self.empty_since = self.clock()
+        self.was_playing = False
+
+    def _heard_from_player(self, playing: bool) -> None:
+        self.empty_since = None
+        if self.was_playing and not playing:
+            # Pear was restarted mid-song and came back paused. Nobody asked for that.
+            self._spawn(self._press_play())
+        self.was_playing = False
+
+    async def _press_play(self) -> None:
+        for _ in range(3):
+            np = self.engine.now_playing
+            if not self.ready or self.host_paused or not np or np.is_playing:
+                return
+            log.info("the player came back paused: pressing play")
+            try:
+                await self._command("play")
+            except RuleError:
+                pass
+            await asyncio.sleep(3)
+
+    def _resumed_there(self) -> None:
+        """Someone pressed play on the party PC itself: the host's pause is over."""
+        if self.host_paused and not self._pausing:
+            self.host_paused = False
 
     async def on_video_pairs(self, items: list[dict[str, Any]]) -> None:
         """Pear's signed-in queue told us which official video YTM pairs with each song."""
@@ -147,7 +198,7 @@ class Conductor:
         if np and np.track.video_id == vid:
             self.media = cached
             if self.emit:
-                await self.emit({"type": "media", "media": cached})
+                await self.emit({"type": "media", "media": cached}, ("tv", "host"))
 
     async def on_track(self, msg: dict[str, Any]) -> None:
         vid = msg.get("video_id")
@@ -156,7 +207,10 @@ class Conductor:
         np = self.engine.now_playing
         if np and np.track.video_id == vid:
             # Same track re-announced (e.g. agent reconnect): just sync position.
+            was = np.is_playing
             self.engine.update_position(float(msg.get("position") or 0), msg.get("is_playing", True))
+            if not was and np.is_playing:
+                self._resumed_there()
             self.notify()
             return
         known = self.resolver.known_track(vid) if self.resolver else None
@@ -184,6 +238,8 @@ class Conductor:
         np = self.engine.track_started(track)
         np.position = float(msg.get("position") or 0)
         np.is_playing = bool(msg.get("is_playing", True))
+        if np.is_playing:
+            self._resumed_there()
         self.stopped_since = None
         # Only YouTube's autoplay sneaking in after one of *our* songs gets replaced;
         # a song the host starts by hand in Pear is left to finish.
@@ -218,6 +274,10 @@ class Conductor:
         now = self.clock()
         if np is None:
             await self._start_something("nothing playing")
+            return
+        if self.empty_since is not None:
+            if now - self.empty_since > 3:  # it may still be loading its own last song
+                await self._start_again(np)
             return
         rem = self.remaining(np)
         if not np.is_playing:
@@ -273,6 +333,21 @@ class Conductor:
             return False
         log.info("starting %s (%s)", nxt[0].title, why)
         return await self._hand(nxt[0], "play_now")
+
+    async def _start_again(self, np: NowPlaying) -> bool:
+        """The player lost the song that was on (it was restarted): play it from the top."""
+        if np.source == "external" or self.remaining(np) <= 5:
+            self.engine.finish_current()
+            return False
+        if self.clock() - self.last_cmd_at < min(30, 4 * 2 ** self.fail_streak):
+            return False
+        log.info("the player came back empty: starting %s again", np.track.title)
+        if await self._hand(np.track, "play_now"):
+            self.empty_since = None
+            return True
+        if "unplayable" in self.last_error or "skipped the song" in self.last_error:
+            self.engine.finish_current()
+        return False
 
     async def _hand(self, track: Track, action: str) -> bool:
         async with self._busy:
@@ -354,6 +429,7 @@ class Conductor:
                 if self.emit:
                     await self.emit({"type": "event", "kind": "unavailable", "title": track.title,
                                      "artist": track.artist}, ("tv", "host", "guest"))
+        E._changed()
         self.notify()
 
     async def _missed(self, track: Track, background: bool = False) -> None:
@@ -431,6 +507,15 @@ class Conductor:
         before = self.host_paused
         if action in ("pause", "play"):
             self.host_paused = action == "pause"  # first, so nothing is started while the command travels
+        np = self.engine.now_playing
+        if action == "play" and self.empty_since is not None:
+            # there's nothing loaded to press play on: start the song that was on, or let tick() pick one
+            if np:
+                self.last_cmd_at = 0.0
+                await self._start_again(np)
+            self.notify()
+            return {"ok": True}
+        self._pausing = action == "pause"
         try:
             rep = await self._command(action, **args)
         except RuleError:
@@ -438,6 +523,8 @@ class Conductor:
                 self.host_paused = before  # marked as paused gets no next song. The other way round is harmless.
             self.notify()
             raise
+        finally:
+            self._pausing = False
         if action == "volume":
             self.volume = int(args["volume"])
         self.notify()
@@ -482,7 +569,7 @@ class Conductor:
         if np and np.track.video_id == vid:
             self.media = media
             if self.emit:
-                await self.emit({"type": "media", "media": media})
+                await self.emit({"type": "media", "media": media}, ("tv", "host"))
 
     async def _find_video(self, track: Track) -> dict[str, Any] | None:
         pair = self.video_pairs.get(track.video_id)

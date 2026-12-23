@@ -59,13 +59,15 @@ export function useLive(opts: LiveOptions): Live {
     let reconnectTimer: number | undefined;
     let lastMsg = Date.now();
     let gotState = false;
+    let pushes = 0;
     const offsets: number[] = [];
 
     const poll = async () => {
       if (role !== "guest") return;
       try {
+        const before = pushes;
         const st = await api<PartyState>("/api/state");
-        if (closed) return;
+        if (closed || pushes !== before) return; // the socket was quicker, and knows more
         gotState = true;
         setState(st);
         setStruggling(false);
@@ -109,6 +111,7 @@ export function useLive(opts: LiveOptions): Live {
         if (m.type === "state") {
           retry = 0;
           gotState = true;
+          pushes++;
           setConnected(true);
           setStruggling(false);
           setState(m.state);

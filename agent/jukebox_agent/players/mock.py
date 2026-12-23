@@ -52,8 +52,7 @@ class MockPlayer:
         self._emit = emit
         self.connected = True
         await emit({"type": "player_status", "connected": True})
-        if self.cur:
-            await emit(self.current())
+        await emit(self.current() or {"type": "empty"})
         tick = 0.25
         last = time.monotonic()
         last_pos_emit = 0.0
@@ -73,8 +72,7 @@ class MockPlayer:
                     self.connected = True
                     log.warning("mock: player back")
                     await emit({"type": "player_status", "connected": True})
-                    if self.cur:
-                        await emit(self.current())
+                    await emit(self.current() or {"type": "empty"})
                 continue
             if self.cur and self.playing:
                 self.pos += dt

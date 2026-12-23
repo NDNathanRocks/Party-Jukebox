@@ -147,7 +147,8 @@ export function VideoLayer({
   // create the player once
   useEffect(() => {
     let alive = true;
-    loadYT()
+    let again: number | undefined;
+    const load = () => loadYT()
       .then((YT) => {
         if (!alive || !host.current) return;
         const el = document.createElement("div");
@@ -173,10 +174,12 @@ export function VideoLayer({
         });
       })
       .catch(() => {
-        /* no video, art only */
+        if (alive) again = window.setTimeout(load, 30_000); // art only until YouTube can be reached
       });
+    void load();
     return () => {
       alive = false;
+      clearTimeout(again);
       try {
         player.current?.destroy();
       } catch {

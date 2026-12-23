@@ -112,6 +112,7 @@ def queue_counterparts(queue: dict[str, Any], limit: int | None = None) -> list[
 
 class PearPlayer:
     name = "pear"
+    RESTART = 8.0  # away longer than this, Pear was restarted (a dropped connection is back in a second or two)
     JUMP = 1.5  # seconds of disagreement before Pear's whole-second position overrides our clock
 
     def __init__(self, base_url: str = "http://127.0.0.1:26538", state_dir: Path | None = None):
@@ -123,6 +124,7 @@ class PearPlayer:
         self.connected = False
         self._track: dict[str, Any] | None = None
         self._pos_at = time.time()
+        self._lost_at: float | None = None
         self._changed = asyncio.Event()
         self._last_video: str | None = None
         self._emit: Emit | None = None
@@ -192,6 +194,7 @@ class PearPlayer:
                 log.exception("unexpected Pear error")
             if self.connected:
                 self.connected = False
+                self._lost_at = time.time()
                 await emit({"type": "player_status", "connected": False})
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 10)
@@ -206,11 +209,23 @@ class PearPlayer:
         they disagree by more than JUMP seconds (a real seek or a stall), never for rounding noise.
         """
         t = m.get("type")
-        if t in ("PLAYER_INFO", "VIDEO_CHANGED") and m.get("song"):
+        if t == "PLAYER_INFO" and not m.get("song"):
+            self._track = self._last_video = None  # just started, nothing loaded
+            await emit({"type": "empty"})
+        elif t in ("PLAYER_INFO", "VIDEO_CHANGED") and m.get("song"):
             tr = _song_to_track(m["song"], m.get("position"), m.get("isPlaying", True if t == "VIDEO_CHANGED" else None))
             same = self._track is not None and self._track.get("video_id") == tr["video_id"]
-            if t == "PLAYER_INFO" and same:
-                return  # a re-send for the song we're already timing: its position may be stale
+            if t == "PLAYER_INFO":
+                back, away = self._lost_at is not None, time.time() - (self._lost_at or time.time())
+                self._lost_at = None
+                if same and away < self.RESTART:
+                    # A re-send for the song we're already timing: its position may be stale, but whether it's
+                    # playing can be news.
+                    if not back and tr["is_playing"] == self._track.get("is_playing"):
+                        return
+                    self._track, self._pos_at = {**self.current(), "is_playing": tr["is_playing"]}, time.time()
+                    await emit(self.current())
+                    return
             if t == "VIDEO_CHANGED":
                 tr["is_playing"] = True
                 tr["position"] = 0.0
@@ -277,7 +292,10 @@ class PearPlayer:
         n = min(self.TRIM_PER_SONG, sel - self.KEEP_PLAYED)
         for _ in range(max(0, n)):
             try:
-                await self._req("DELETE", "/queue/0")
+                # one at a time, so a skip never waits long; under the lock, because taking a song off the
+                # front moves all the others, and a skip that had just found its song would start the next one
+                async with self._queue_lock:
+                    await self._req("DELETE", "/queue/0")
             except Exception as e:  # noqa: BLE001 - tidy-up only
                 log.debug("queue trim failed: %s", e)
                 return
@@ -381,10 +399,10 @@ class PearPlayer:
         async def go() -> None:
             try:
                 await asyncio.sleep(1.0)
-                q = await self._queue()
-                ids, sel = queue_video_ids(q)
-                if 0 <= sel < len(ids) - 1 and ids[sel] == video_id and ids[sel + 1] == video_id:
-                    await self._req("DELETE", f"/queue/{sel + 1}")
+                async with self._queue_lock:
+                    ids, sel = queue_video_ids(await self._queue())
+                    if 0 <= sel < len(ids) - 1 and ids[sel] == video_id and ids[sel + 1] == video_id:
+                        await self._req("DELETE", f"/queue/{sel + 1}")
             except Exception as e:  # noqa: BLE001 - tidy-up only
                 log.debug("queue tidy-up failed: %s", e)
 
@@ -404,12 +422,12 @@ class PearPlayer:
 
     async def next(self) -> None:
         # POST /next is a no-op on Pear 3.12.1: select the entry after the current one instead.
-        q = await self._queue()
-        ids, sel = queue_video_ids(q)
-        if 0 <= sel < len(ids) - 1 and ids[sel] == self._last_video:
-            await self._req("PATCH", "/queue", json={"index": sel + 1})
-        else:
-            await self._req("POST", "/next")
+        async with self._queue_lock:
+            ids, sel = queue_video_ids(await self._queue())
+            if 0 <= sel < len(ids) - 1 and ids[sel] == self._last_video:
+                await self._req("PATCH", "/queue", json={"index": sel + 1})
+            else:
+                await self._req("POST", "/next")
 
     async def play(self) -> None:
         await self._req("POST", "/play")

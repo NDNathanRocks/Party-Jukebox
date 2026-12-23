@@ -52,7 +52,7 @@ class AddBody(BaseModel):
 
 
 class AddManyBody(BaseModel):
-    refs: list[str] = Field(max_length=20)
+    refs: list[str] = Field(max_length=50)  # as many as a guest can have waiting
 
 
 class VoteBody(BaseModel):
@@ -289,8 +289,12 @@ class Party:
     def make_host_token(self) -> str:
         exp = int(time.time()) + 3 * 24 * 3600
         msg = f"host.{exp}"
-        sig = hmac.new(self.cfg.secret_key.encode(), msg.encode(), hashlib.sha256).hexdigest()
-        return f"{msg}.{sig}"
+        return f"{msg}.{self._sign(msg)}"
+
+    def _sign(self, msg: str) -> str:
+        """The PIN is part of the key, so changing it signs everyone out."""
+        key = hmac.new(self.cfg.secret_key.encode(), self.cfg.host_pin.encode(), hashlib.sha256).digest()
+        return hmac.new(key, msg.encode(), hashlib.sha256).hexdigest()
 
     def check_host_token(self, token: str | None) -> bool:
         if not token:
@@ -300,7 +304,7 @@ class Party:
         except ValueError:
             return False
         msg = f"{kind}.{exp}"
-        good = hmac.new(self.cfg.secret_key.encode(), msg.encode(), hashlib.sha256).hexdigest()
+        good = self._sign(msg)
         return kind == "host" and hmac.compare_digest(good.encode(), sig.encode()) and int(exp) > time.time()
 
 
@@ -385,7 +389,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         return party.render(c)
 
     @app.get("/api/search")
-    async def search(request: Request, q: str = Query(max_length=100), x_guest_id: str | None = Header(default=None)):
+    async def search(request: Request, q: str = Query(max_length=500), x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
         limit(request, "search", gid)
         res = await party.resolver.search(q)
@@ -492,6 +496,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         if body.video_id and (not np or np.track.video_id != body.video_id):
             E.touch(gid)  # a late tap for a song that's already gone: never skip the next one by accident
             return {"ok": True, "skipped": False, "message": "That song already changed."}
+        if body.on and party.conductor.host_paused:
+            raise RuleError("paused", "The host has paused the music. You can skip once it's back on.")
         reached = E.vote_skip(gid, body.on)
         party.hub.notify()
         if reached and body.on and np:
@@ -625,14 +631,19 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         if "host" not in E.guests:
             g = E.join("Host", guest_id="host")
             g.last_seen = 0  # the host doesn't count as an active voter
-        res = await _add_ref("host", body.ref, as_host=True)
+        try:
+            res = await _add_ref("host", body.ref, as_host=True)
+        except RuleError as e:
+            if e.extra.get("item_id") not in E.queue:
+                raise
+            res = {"kind": "added", "ok": True, "item_id": e.extra["item_id"]}  # a guest's already: move it up
         if res.get("item_id"):
             E.move_to_top(res["item_id"])
             party.hub.notify()
         return res
 
     @app.get("/api/host/search")
-    async def host_search(q: str = Query(max_length=200), authorization: str | None = Header(default=None)):
+    async def host_search(q: str = Query(max_length=500), authorization: str | None = Header(default=None)):
         host(authorization)
         link = await party.resolver.resolve_text(q)
         if link:
@@ -653,10 +664,17 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         # Phones and the host say who they are in their first message, not in the address: addresses end up
         # in logs. (?guest_id= and ?token= still work for tools.)
         if (role == "host" and not token) or (role == "guest" and not guest_id):
-            with contextlib.suppress(asyncio.TimeoutError, ValueError, AttributeError, WebSocketDisconnect):
+            try:
                 first = json.loads((await asyncio.wait_for(ws.receive_text(), 5))[:2000])
                 if first.get("type") == "auth":
                     guest_id, token = first.get("guest_id"), first.get("token")
+            except TimeoutError:
+                if role == "host":  # a slow line, not a bad login: 4401 would sign them out
+                    with contextlib.suppress(Exception):
+                        await ws.close(code=4408)
+                    return
+            except (ValueError, AttributeError, WebSocketDisconnect):
+                pass
         if role == "host" and not party.check_host_token(token if isinstance(token, str) else None):
             with contextlib.suppress(Exception):
                 await ws.close(code=4401)
@@ -731,6 +749,10 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             except Exception:  # noqa: BLE001
                 log.exception("snapshot restore failed")
         party.had_agent = True
+        if not party.link.player_connected:
+            party.conductor.player_gone()
+        elif hello.get("empty"):
+            party.conductor.player_is_empty()
         played = hello.get("played_offline")
         if isinstance(played, list) and played:
             E.played_elsewhere([v for v in played[:200] if isinstance(v, str)])
@@ -773,6 +795,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         if path and static.exists() and f.is_file() and static.resolve() in f.parents:
             headers = {"Cache-Control": "public, max-age=31536000, immutable"} if path.startswith("assets/") else {}
             return FileResponse(f, headers=headers)
+        if path.startswith("assets/"):  # not the page: a browser would keep it as the script it asked for
+            raise HTTPException(404)
         index = static / "index.html"
         if index.exists():
             return FileResponse(index, headers={"Cache-Control": "no-cache"})

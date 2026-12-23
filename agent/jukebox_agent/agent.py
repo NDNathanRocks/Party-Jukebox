@@ -27,7 +27,8 @@ import websockets
 from .players.base import Player, PlayerError
 
 log = logging.getLogger("agent")
-VERSION = "1.1.0"
+VERSION = "1.2.0"
+REPLACED = 4000  # the server's close code when a newer agent connects
 
 
 def _jsonable(x: Any) -> Any:
@@ -51,10 +52,12 @@ class Agent:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.snapshot_file = self.state_dir / "snapshot.json"
         self.keepalive = keepalive_seconds
+        self.standby_check = 15.0
         self.catalog = catalog
         self.ws: Any = None
         self.server_connected = False
-        self._send_lock = asyncio.Lock()
+        self._out: asyncio.Queue[str] = asyncio.Queue()  # what's still to be sent to the server
+        self.replaced = False  # another agent took over: keep out of its way
         self._stop = asyncio.Event()
         self.hints: list[dict[str, Any]] = []  # what to play next, in order, if the cloud goes away
         self.clock = time.monotonic
@@ -74,14 +77,16 @@ class Agent:
         """Called by the player for every event; forwarded if the server is connected."""
         if msg.get("type") == "track" and (not self._started or self._started[-1][1] != msg["video_id"]):
             self._started = [*self._started[-49:], (self.clock(), msg["video_id"])]
-        ws = self.ws
-        if ws is None:
-            return
-        try:
-            async with self._send_lock:
-                await ws.send(json.dumps(msg))
-        except Exception:  # noqa: BLE001 - connection loop will notice and reconnect
-            pass
+        if self.ws is not None:  # never waits: a dying connection must not hold up the player
+            self._out.put_nowait(json.dumps(msg))
+
+    async def _write(self) -> None:
+        while True:
+            text = await self._out.get()
+            try:
+                await self.ws.send(text)
+            except Exception:  # noqa: BLE001 - connection loop will notice and reconnect
+                pass
 
     def heard_from_server(self) -> None:
         self._heard = self.clock()
@@ -142,7 +147,7 @@ class Agent:
             await asyncio.sleep(1)
             try:
                 cur = self.player.current()
-                if not self.player.connected:
+                if not self.player.connected or self.replaced:
                     continue
                 if not cur or not cur.get("is_playing") or not cur.get("duration"):
                     continue
@@ -180,6 +185,7 @@ class Agent:
     async def _server_loop(self) -> None:
         backoff = 1.0
         while True:
+            writer: asyncio.Task | None = None
             try:
                 async with websockets.connect(
                     self.ws_url, additional_headers={"Authorization": f"Bearer {self.token}"},
@@ -189,11 +195,13 @@ class Agent:
                     cur = self.player.current()
                     now_id = cur["video_id"] if cur else None
                     hello = {"type": "hello", "agent_version": VERSION, "player": self.player.name,
-                             "player_connected": self.player.connected, "catalog": self.catalog is not None,
+                             "player_connected": self.player.connected,
+                             "empty": self.player.connected and cur is None, "catalog": self.catalog is not None,
                              "snapshot": self.load_snapshot(),
                              "played_offline": self.played_unreported(now_id)}
                     await ws.send(json.dumps(hello))
-                    self.ws = ws
+                    self.ws, self._out = ws, asyncio.Queue()
+                    writer = asyncio.create_task(self._write())
                     self.server_connected = True
                     backoff = 1.0
                     log.info("connected to server %s", self.server)
@@ -208,17 +216,37 @@ class Agent:
                 code = getattr(e.response, "status_code", "?")
                 log.error("server refused connection (%s). Check AGENT_TOKEN and SERVER_URL.", code)
                 backoff = max(backoff, 10)
+            except websockets.ConnectionClosed as e:
+                self.replaced = e.rcvd is not None and e.rcvd.code == REPLACED
+                if not self.replaced:
+                    log.warning("server connection lost: %r", e)
             except (TimeoutError, OSError, websockets.WebSocketException) as e:
                 log.warning("server connection lost/unavailable: %r", e)
             except Exception:  # noqa: BLE001
                 log.exception("unexpected server loop error")
             finally:
                 self.ws = None
-                if self.server_connected:
+                if writer:
+                    writer.cancel()
+                if self.server_connected and not self.replaced:
                     log.warning("disconnected from server; reconnecting")
                 self.server_connected = False
+            if self.replaced:
+                await self._stand_by()
             await asyncio.sleep(backoff + random.random())
             backoff = min(backoff * 2, 15)
+
+    async def _stand_by(self) -> None:
+        """Two agents running (started by hand and at login, say) would keep throwing each other out."""
+        log.error("another agent has taken over. Close one of the two windows. This one waits in case it's needed.")
+        async with httpx.AsyncClient(timeout=30) as http:
+            while self.replaced:
+                await asyncio.sleep(self.standby_check)
+                try:
+                    self.replaced = bool((await http.get(f"{self.server}/healthz")).json().get("agent"))
+                except (httpx.HTTPError, ValueError):
+                    pass  # the server is away: the other agent has it in hand
+        log.info("the other agent is gone: taking over")
 
     async def _handle(self, msg: dict[str, Any]) -> None:
         t = msg.get("type")

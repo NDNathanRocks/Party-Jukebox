@@ -9,6 +9,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from collections.abc import Callable
 
@@ -53,6 +54,15 @@ class TTLCache:
             self._d.popitem(last=False)
 
 
+# Lookups mostly wait on the network. Python's default pool can be as small as five threads on a small server,
+# and then ten guests searching at once wait for each other.
+POOL = ThreadPoolExecutor(max_workers=24, thread_name_prefix="lookup")
+
+
+async def in_thread(fn: Callable, *args: Any) -> Any:
+    return await asyncio.get_running_loop().run_in_executor(POOL, fn, *args)
+
+
 class LookupError_(Exception):
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -86,6 +96,20 @@ class Resolver:
         self.tracks = TTLCache(maxsize=5000, ttl=6 * 3600)  # video_id -> Track seen in results
         self.video_hints = TTLCache(maxsize=2000, ttl=12 * 3600)  # song id -> the music video a guest linked to
         self.unplayable: set[str] = set()  # ids the player reported as blocked/unavailable where it is
+        self._under_way: dict[Any, asyncio.Task] = {}  # the same search from several phones is made once
+
+    async def _once(self, key: Any, work: Callable[[], Any]) -> Any:
+        task = self._under_way.get(key)
+        if task is None:
+            task = self._under_way[key] = asyncio.create_task(work())
+
+            def done(t: asyncio.Task) -> None:
+                self._under_way.pop(key, None)
+                if not t.cancelled():
+                    t.exception()  # seen, even if everyone who asked has gone
+
+            task.add_done_callback(done)
+        return await asyncio.shield(task)
 
     async def _run(self, fn: Callable, *args, cache_key: Any = None, ttl: float | None = None) -> Any:
         if cache_key is not None:
@@ -93,7 +117,7 @@ class Resolver:
             if hit is not None:
                 return hit
         try:
-            res = await asyncio.wait_for(asyncio.to_thread(fn, *args), self.timeout)
+            res = await asyncio.wait_for(in_thread(fn, *args), self.timeout)
         except Exception as e:  # noqa: BLE001
             log.warning("lookup %s%s failed: %r", getattr(fn, "__name__", fn), args[:1], e)
             raise
@@ -102,6 +126,11 @@ class Resolver:
         return res
 
     async def _cat(self, method: str, *args, cache_key: Any = None) -> Any:
+        if cache_key is None:
+            return await self._ask(method, *args)
+        return await self._once(cache_key, lambda: self._ask(method, *args, cache_key=cache_key))
+
+    async def _ask(self, method: str, *args, cache_key: Any = None) -> Any:
         """Call the party PC's catalogue if it's connected, else (or if it fails) the server's own, then the
         fallback."""
         local = self.local_catalog() if self.local_catalog else None
@@ -111,7 +140,7 @@ class Resolver:
                 if hit is not None:
                     return hit
             try:
-                res = await asyncio.wait_for(asyncio.to_thread(getattr(local, method), *args), self.local_timeout)
+                res = await asyncio.wait_for(in_thread(getattr(local, method), *args), self.local_timeout)
                 if cache_key is not None and res is not None:
                     self.cache.set(cache_key, res)
                 return res

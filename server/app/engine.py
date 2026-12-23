@@ -135,6 +135,9 @@ class PartyEngine:
         self.fallback_url: str = ""
         self.show_fallback: bool = False
         self.announcement: str = ""
+        self.host_paused = False
+        self._ordered: tuple[int, list[QueueItem]] = (-1, [])  # the order at that version: every phone asks for it
+        self._views: dict[bool, tuple[int, list[dict[str, Any]]]] = {}  # the same for what they're shown
         self.version = 0  # bumps on every state change; used by clients and snapshots
         self.host_set: set[str] = set()  # what the host changed since we started: see recover()
         self.save_version = 0  # the last change worth backing up right away: anything but a vote
@@ -209,7 +212,9 @@ class PartyEngine:
                     f"You already have {len(mine)} songs waiting (the limit is "
                     f"{self.rules.max_waiting_per_guest}). Once one plays you can add another.",
                 )
-        if track.duration and track.duration > self.rules.max_song_seconds:
+        if not track.duration:  # it would never end, so nothing could follow it
+            raise RuleError("live", "That looks like a live stream. Pick a song instead.")
+        if track.duration > self.rules.max_song_seconds:
             mins = self.rules.max_song_seconds // 60
             raise RuleError("too_long", f"That one's a bit long for a party. Songs up to {mins} minutes, please.")
         if len(self.queue) >= MAX_QUEUE_TOTAL:
@@ -271,37 +276,51 @@ class PartyEngine:
     def ordered_queue(self) -> list[QueueItem]:
         """Votes order the queue; ties go to the earlier add; host pins go first.
 
-        Fairness: within the top ``fairness_window`` positions a single guest may
-        hold at most ``fairness_max_in_window`` songs, and the same guest never
-        gets two positions in a row when someone else's song could go there.
+        Fairness: of any ``fairness_window`` songs in a row a single guest gets at most
+        ``fairness_max_in_window``, and never two in a row, while someone else is waiting. Songs that just
+        played count too: otherwise whoever is first would be first again after every song. Right after the
+        song that's on, votes may still win: a song people voted up can follow another by the same guest.
         """
+        if self._ordered[0] != self.version:
+            self._ordered = (self.version, self._order())
+        return list(self._ordered[1])
+
+    def _turns(self, n: int) -> list[str | None]:
+        """Who had the last n songs, up to the one already handed to the player (None: nobody's)."""
+        turns = [h.guest_id if h.source == "guest" else None for h in self.history[-n:]]
+        if self.now_playing:
+            turns.append(self.now_playing.guest_id)
+        if self.locked_next:
+            turns.append(self.locked_next.guest_id)
+        elif self.locked_filler:
+            turns.append(None)
+        return turns
+
+    def _order(self) -> list[QueueItem]:
         pinned = sorted((q for q in self.queue.values() if q.pinned_at is not None),
                         key=lambda q: -q.pinned_at)  # latest pin on top
         rest = sorted((q for q in self.queue.values() if q.pinned_at is None),
                       key=lambda q: (-q.score, q.added_at))
         out: list[QueueItem] = list(pinned)
-        window, cap = self.rules.fairness_window, self.rules.fairness_max_in_window
-        remaining = rest
-        while remaining:
-            pos = len(out)
-            prev = out[-1].guest_id if out else None
-            counts: dict[str, int] = {}
-            if pos < window:  # everything placed so far is inside the window
-                for q in out:
-                    counts[q.guest_id] = counts.get(q.guest_id, 0) + 1
-
-            under_cap = [q for q in remaining if pos >= window or counts.get(q.guest_id, 0) < cap]
-            pick = next((q for q in under_cap if q.guest_id != prev), None)
-            if pick is None:
-                pick = (under_cap or remaining)[0]
+        others, cap = self.rules.fairness_window - 1, self.rules.fairness_max_in_window
+        turns = self._turns(max(1, others)) + [q.guest_id for q in pinned]
+        while rest:
+            prev = turns[-1] if turns else None
+            recent = turns[-others:] if others else []
+            fair = [q for q in rest if recent.count(q.guest_id) < cap]
+            pick = next((q for q in fair if q.guest_id != prev), None)
+            if pick and not out and fair[0].score > pick.score:
+                pick = fair[0]
+            pick = pick or next((q for q in rest if q.guest_id != prev), rest[0])
             out.append(pick)
-            remaining = [q for q in remaining if q is not pick]
+            rest.remove(pick)
+            turns.append(pick.guest_id)
         return out
 
     # ---------------------------------------------------------------- skipping
     def skip_needed(self) -> int:
         active = max(1, len(self.active_guest_ids()))
-        return int(active * self.rules.skip_threshold) + 1
+        return min(active, int(active * self.rules.skip_threshold) + 1)
 
     def vote_skip(self, guest_id: str, on: bool = True) -> bool:
         """Returns True if the vote pushed the current song over the line."""
@@ -358,6 +377,12 @@ class PartyEngine:
         self.announcement = text.strip()
         self.host_set.add("announcement")
         self._changed()
+
+    def set_paused(self, paused: bool) -> None:
+        if paused != self.host_paused:
+            self.host_paused = paused
+            self.host_set.add("paused")
+            self._changed()
 
     def set_fallback(self, show: bool, url: str | None = None) -> None:
         """The backup plan: a QR code on the TV for a shared playlist."""
@@ -429,6 +454,7 @@ class PartyEngine:
         if self.locked_next and self.locked_next.track.video_id == track.video_id:
             item = self.locked_next
             self.locked_next = None
+            item.track.duration = item.track.duration or track.duration
             np = NowPlaying(track=item.track, source="guest", guest_id=item.guest_id, item_id=item.id,
                             started_at=now, position_at=now)
         elif self.locked_filler and self.locked_filler.video_id == track.video_id:
@@ -454,6 +480,14 @@ class PartyEngine:
         self._changed()
         return np
 
+    def finish_current(self) -> None:
+        """The current song is over, or can't go on, and nothing has started yet."""
+        if self.now_playing:
+            self._archive(self.now_playing, self.clock())
+            self.now_playing = None
+            self.skip_votes.clear()
+            self._changed()
+
     def _archive(self, np: NowPlaying, now: float) -> None:
         self.history.append(HistoryEntry(np.track, np.guest_id, np.source, now))
         if len(self.history) > HISTORY_KEEP:
@@ -473,7 +507,7 @@ class PartyEngine:
         g = self.guests.get(guest_id)
         return g.name if g else None
 
-    def item_view(self, q: QueueItem, viewer: str | None = None, host: bool = False) -> dict[str, Any]:
+    def item_view(self, q: QueueItem, host: bool = False) -> dict[str, Any]:
         t = q.track
         d = {
             "id": q.id,
@@ -491,20 +525,26 @@ class PartyEngine:
         }
         if host:
             d["guest_id"] = q.guest_id
-        if viewer:
-            d["my_vote"] = 1 if viewer in q.up else (-1 if viewer in q.down else 0)
-            d["mine"] = q.guest_id == viewer
         return d
+
+    def _queue_views(self, host: bool) -> list[dict[str, Any]]:
+        """What everyone sees of the queue, built once per change and not once per phone."""
+        at, views = self._views.get(host, (-1, []))
+        if at != self.version:
+            views = [self.item_view(q, host) for q in self.ordered_queue()]
+            self._views[host] = (self.version, views)
+        return views
 
     def public_state(self, viewer: str | None = None, host: bool = False) -> dict[str, Any]:
         np = self.now_playing
         active = self.active_guest_ids()
-        up_next: list[dict[str, Any]] = []
+        items, up_next = self.ordered_queue(), list(self._queue_views(host))
         if self.locked_next:
-            v = self.item_view(self.locked_next, viewer, host)
-            v["locked"] = True
-            up_next.append(v)
-        up_next += [self.item_view(q, viewer, host) for q in self.ordered_queue()]
+            items.insert(0, self.locked_next)
+            up_next.insert(0, {**self.item_view(self.locked_next, host), "locked": True})
+        if viewer:
+            up_next = [{**v, "my_vote": 1 if viewer in q.up else (-1 if viewer in q.down else 0),
+                        "mine": q.guest_id == viewer} for q, v in zip(items, up_next, strict=True)]
         if not up_next and self.locked_filler:
             t = self.locked_filler
             up_next.append({"id": "filler", "video_id": t.video_id, "title": t.title, "artist": t.artist,
@@ -615,6 +655,7 @@ class PartyEngine:
             "fallback_url": self.fallback_url,
             "show_fallback": self.show_fallback,
             "announcement": self.announcement,
+            "host_paused": self.host_paused,
         }
 
     def restore(self, snap: dict[str, Any]) -> None:
@@ -639,6 +680,9 @@ class PartyEngine:
         self.fallback_url = snap.get("fallback_url", "")
         self.show_fallback = bool(snap.get("show_fallback", False))
         self.announcement = snap.get("announcement", "")
+        # a pause belongs to its moment: one left over from last night must not silence tonight
+        self.host_paused = bool(snap.get("host_paused")) and self.clock() - float(snap.get("taken_at", 0)) < 3600
+        self._ordered, self._views = (-1, []), {}
         self.version = int(snap.get("version", 0)) + 1
 
     def recover(self, snap: dict[str, Any]) -> None:
@@ -659,6 +703,8 @@ class PartyEngine:
         old.rules.update({k: v for k, v in self.rules.to_dict().items() if f"rule:{k}" in mine})
         if "announcement" in mine:
             old.announcement = self.announcement
+        if "paused" in mine:
+            old.host_paused = self.host_paused
         if "fallback" in mine:
             old.show_fallback = self.show_fallback
         if "fallback" in mine or not old.fallback_url:

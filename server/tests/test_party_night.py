@@ -274,11 +274,15 @@ async def test_filler_matching_stops_when_another_playlist_takes_over(rig):
 async def test_replaced_agent_socket_does_not_clear_the_new_hand_off(rig):
     from rig import TOKEN
 
-    async with websockets.connect(rig.url.replace("http", "ws") + "/ws/agent",
-                                  additional_headers={"Authorization": f"Bearer {TOKEN}"}) as old:
+    def agent():
+        return websockets.connect(rig.url.replace("http", "ws") + "/ws/agent",
+                                  additional_headers={"Authorization": f"Bearer {TOKEN}"})
+
+    async with agent() as old, agent() as new:
         await old.send(json.dumps({"type": "hello", "player": "mock", "player_connected": False}))
         await wait_for(lambda: rig.party.link.agent_info.get("agent_version") is None, msg="old agent attached")
-        # the rig's own agent comes back and replaces it
+        # another agent replaces it (the rig's own stands by)
+        await new.send(json.dumps({"type": "hello", "agent_version": "new", "player": "mock", "player_connected": False}))
         await wait_for(lambda: rig.party.link.agent_info.get("agent_version"), timeout=10, msg="replaced")
         rig.party.conductor.handed = "abc"
         await old.wait_closed()

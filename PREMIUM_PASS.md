@@ -50,6 +50,17 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B23 | P2 | `conductor.player_cmd` | A Play that times out but works leaves the party marked as paused: nothing follows the song | Only a failed Pause is rolled back | fixed |
 | B24 | P2 | `motion.ts` | The first reorder after opening the queue threw every row 175 px off | Measure rows inside the list | fixed |
 | B25 | P2 | agent autopilot | A dead connection takes up to 50 s to notice; a song ending in that time was followed by YouTube's autoplay | With 5 s left and nothing handed over, the agent lines up the next song itself | fixed |
+| B26 | P1 | `engine.ordered_queue` | Turns were forgotten as songs played: with Ana's five songs first, Ben's one waited until the end | Songs that just played count as turns | fixed |
+| B27 | P2 | `textnorm.py` | Titles in other alphabets all came out empty: a Japanese song was refused as a copy of a Russian one | Keep every alphabet's letters | fixed |
+| B28 | P2 | skip | A guest vote-skip restarted the music during the host's pause | Refused while paused | fixed |
+| B29 | P2 | `conductor.py` | Play pressed on the party PC didn't end a pause made on the phone | It does now | fixed |
+| B30 | P2 | `conductor.py` | After a restart while paused, Play did nothing if Pear had no song loaded | Pear says it's empty; the song that was on starts again. The pause itself is backed up too | fixed |
+| B31 | P2 | `pear.py` | Pear restarted mid-song and came back paused: nobody was told, so silence | Reported, and the server presses play | fixed |
+| B32 | P2 | `pear.py` | Tidying Pear's queue during a skip could start the wrong song | One queue change at a time | fixed |
+| B33 | P2 | `engine.py`, `hub.py` | With 40 phones and 200 songs each push took 94 ms, and a long playlist froze the server for 0.4 s (on this PC) | Work the queue out once per change (11 ms, 5 ms) | fixed |
+| B34 | P2 | `resolver.py` | On a small server ten guests searching at once waited up to 14 s for each other | Own thread pool; identical searches share one lookup | fixed |
+| B35 | P3 | several | Two agents running kept throwing each other out; a slow host phone was signed out; a 100% skip threshold could never pass; a live stream never ends; a missing script was answered with the page; more than 20 picks failed; "Play next" refused a song already queued; player events waited on a dying connection; a slow reply could undo newer state; the TV tried YouTube only once | Each fixed, with a test where the server or agent was at fault | fixed |
+| S12 | P2 | `main.py` | Changing the host PIN signed nobody out for up to 3 days | The PIN is part of the login's signature | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |
 | S02 | P1 | `main.py` add | A phone can name any YouTube video for the TV to play (`video_hint`) | The server remembers its own hints; the client's is ignored | fixed |
@@ -98,4 +109,5 @@ S01 still needs the owner: set a new `HOST_PIN` on Render.
 - `differential-review` by hand: no P0-P2. Accepted: a banned guest can come back under a new name, because there are no accounts. The host can pause requests.
 - oxlint's React Compiler rules are off: the app doesn't use the compiler, and the TV keeps its clock in refs so a 4 Hz loop never re-renders the screen.
 - `/verify` isn't installed: the browser tests in `web/e2e` and the demo party do that job.
+- Accepted (P3): someone who changes the song by hand in Pear right after one of ours sees it replaced after two seconds; it can't be told from YouTube's autoplay. An abandoned search still finishes on the server.
 - Impeccable's PRODUCT.md answers were inferred from the repo, as asked.

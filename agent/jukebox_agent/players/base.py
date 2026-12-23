@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 
 # Normalised events a player emits (sent to the server as-is):
 #   {"type": "player_status", "connected": bool}
+#   {"type": "empty"}  connected, but no song is loaded (just started)
 #   {"type": "track", "video_id", "title", "artist", "duration", "album", "thumbnail", "position", "is_playing"}
 #   {"type": "position", "position": float, "is_playing": bool, "seeked"?: bool}
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
