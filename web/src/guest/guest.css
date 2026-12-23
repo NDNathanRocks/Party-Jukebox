@@ -161,6 +161,7 @@
   padding: var(--s-3) var(--s-3) 0;
 }
 .g-banner {
+  animation: g-view 220ms var(--ease);
   display: flex;
   align-items: center;
   justify-content: space-between;

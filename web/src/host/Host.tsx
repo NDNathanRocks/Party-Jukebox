@@ -387,7 +387,7 @@ function QueueMod({ st, call }: P) {
           <li key={q.id} data-flip={q.id}>
             <Text
               title={q.title}
-              sub={[q.artist, q.added_by ?? "party playlist", q.locked ? "plays next" : q.filler ? "" : plural(q.score, "vote"), q.pinned && !q.locked ? "moved to top" : ""].filter(Boolean).join(", ")}
+              sub={[q.added_by ?? "party playlist", q.locked ? "plays next" : q.filler ? "" : plural(q.score, "vote"), q.pinned && !q.locked ? "moved to top" : "", q.artist].filter(Boolean).join(", ")}
             />
             {!q.locked && !q.filler && (
               <>

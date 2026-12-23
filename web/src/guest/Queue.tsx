@@ -69,13 +69,13 @@ function QueueStrip({ q, pos, my, fresh, canDown, onVote }: { q: QueueItem; pos:
       <div className="strip-text">
         <div className="strip-title">{q.title}</div>
         <div className="strip-sub">
-          {q.artist}
           {who && (
             <>
-              {q.artist ? " · " : ""}
               <b>{who}</b>
+              {q.artist ? " · " : ""}
             </>
           )}
+          {q.artist}
           {!who && q.filler && " · party playlist"}
         </div>
       </div>
