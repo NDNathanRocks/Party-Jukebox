@@ -1,6 +1,6 @@
 fastapi==0.168.4
 uvicorn[standard]==0.58.0
-ytmusicapi==1.12.4
+ytmusicapi==1.12.5
 httpx==0.29.0
 pydantic==2.14.4
 websockets==17.4
