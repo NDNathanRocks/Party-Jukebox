@@ -9,7 +9,7 @@ import asyncio
 import itertools
 import logging
 import time
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from fastapi import WebSocket
 
@@ -26,7 +26,6 @@ class AgentLink:
         self._ids = itertools.count(1)
         self._pending: dict[int, asyncio.Future] = {}
         self._send_lock = asyncio.Lock()
-        self.on_change: Callable[[], Awaitable[None]] | None = None
 
     @property
     def connected(self) -> bool:

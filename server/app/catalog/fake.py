@@ -63,7 +63,7 @@ SONGS = [
 
 
 def vid_for(title: str, artist: str) -> str:
-    return hashlib.sha1(f"{title}|{artist}".encode()).hexdigest()[:11]
+    return hashlib.sha1(f"{title}|{artist}".encode(), usedforsecurity=False).hexdigest()[:11]
 
 
 def track_for(title: str, artist: str, duration: int) -> Track:
@@ -106,7 +106,7 @@ class FakeCatalog:
 
 class FakeSpotify:
     def get_track(self, track_id: str) -> SourceTrack | None:
-        i = int(hashlib.sha1(track_id.encode()).hexdigest(), 16) % 27
+        i = int(hashlib.sha1(track_id.encode(), usedforsecurity=False).hexdigest(), 16) % 27
         t = TRACKS[i]
         return SourceTrack(t.title, [a.strip() for a in t.artist.split(",")], t.duration + 1, source_id=track_id)
 

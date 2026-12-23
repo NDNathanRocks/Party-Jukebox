@@ -8,16 +8,25 @@ from __future__ import annotations
 
 import secrets
 import time
+import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from .models import Guest, QueueItem, Rules, Track
-from .textnorm import fold, looks_christmassy, song_key
+from .textnorm import looks_christmassy, song_key
 
 MAX_NAME_LEN = 24
 MAX_QUEUE_TOTAL = 300  # hard safety cap on the whole queue
 HISTORY_KEEP = 200
 RECENT_SHOWN = 10  # "just played" on phones
+MAX_GUESTS = 500  # far more than a house holds; past it, idle names without songs make room
+
+
+def clean_name(name: str) -> str:
+    """Drop control, zero-width and text-direction characters (keeping the joiner emoji are built with)."""
+    kept = "".join(c for c in (name or "") if c == "\u200d" or c.isspace() or unicodedata.category(c) not in ("Cc", "Cf", "Co", "Cs"))
+    return " ".join(kept.split())[:MAX_NAME_LEN].strip("\u200d ")
 
 
 class RuleError(Exception):
@@ -54,7 +63,7 @@ class NowPlaying:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "NowPlaying":
+    def from_dict(cls, d: dict[str, Any]) -> NowPlaying:
         return cls(
             track=Track.from_dict(d["track"]),
             source=d["source"],
@@ -89,7 +98,7 @@ class Filler:
                 "tracks": [t.to_dict() for t in self.tracks]}
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Filler":
+    def from_dict(cls, d: dict[str, Any]) -> Filler:
         return cls(name=d.get("name", ""), source_url=d.get("source_url", ""),
                    index=d.get("index", 0), tracks=[Track.from_dict(t) for t in d.get("tracks", [])])
 
@@ -106,7 +115,7 @@ class HistoryEntry:
                 "source": self.source, "played_at": self.played_at}
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "HistoryEntry":
+    def from_dict(cls, d: dict[str, Any]) -> HistoryEntry:
         return cls(Track.from_dict(d["track"]), d.get("guest_id"), d.get("source", "guest"), d["played_at"])
 
 
@@ -139,7 +148,7 @@ class PartyEngine:
         return g
 
     def join(self, name: str, guest_id: str | None = None) -> Guest:
-        name = " ".join((name or "").split())[:MAX_NAME_LEN]
+        name = clean_name(name)
         if not name:
             raise RuleError("bad_name", "Pick a name so people know who added what.")
         now = self.clock()
@@ -150,10 +159,20 @@ class PartyEngine:
             g.name = name
             g.last_seen = now
         else:
+            self._make_room()
             g = Guest(id=guest_id or secrets.token_urlsafe(12), name=name, joined_at=now, last_seen=now)
             self.guests[g.id] = g
         self._changed()
         return g
+
+    def _make_room(self) -> None:
+        if len(self.guests) < MAX_GUESTS:
+            return
+        busy = {q.guest_id for q in self._all_pending()}
+        idle = [g for g in self.guests.values() if g.id not in busy and not g.banned and not g.muted]
+        if not idle:
+            raise RuleError("full", "The party is full right now. Try again in a bit.")
+        del self.guests[min(idle, key=lambda g: g.last_seen).id]
 
     def active_guest_ids(self) -> set[str]:
         cutoff = self.clock() - self.rules.active_window_seconds
@@ -198,7 +217,8 @@ class PartyEngine:
             if q.track.video_id == track.video_id or song_key(q.track.title, q.track.artist) == key:
                 who = self.guests.get(q.guest_id)
                 by = f" by {who.name}" if who else ""
-                raise RuleError("duplicate_queued", f"Great minds! \"{q.track.title}\" is already in the queue{by}. Give it a vote instead.",
+                raise RuleError("duplicate_queued",
+                                f"Great minds! \"{q.track.title}\" is already in the queue{by}. Give it a vote instead.",
                                 item_id=q.id)
         np = self.now_playing
         if np and (np.track.video_id == track.video_id or song_key(np.track.title, np.track.artist) == key):
@@ -268,18 +288,10 @@ class PartyEngine:
                 for q in out:
                     counts[q.guest_id] = counts.get(q.guest_id, 0) + 1
 
-            def ok(q: QueueItem, strict: bool) -> bool:
-                if pos < window and counts.get(q.guest_id, 0) >= cap:
-                    return False
-                if strict and q.guest_id == prev:
-                    return False
-                return True
-
-            pick = next((q for q in remaining if ok(q, True)), None)
+            under_cap = [q for q in remaining if pos >= window or counts.get(q.guest_id, 0) < cap]
+            pick = next((q for q in under_cap if q.guest_id != prev), None)
             if pick is None:
-                pick = next((q for q in remaining if ok(q, False)), None)
-            if pick is None:
-                pick = remaining[0]
+                pick = (under_cap or remaining)[0]
             out.append(pick)
             remaining = [q for q in remaining if q is not pick]
         return out
@@ -355,18 +367,33 @@ class PartyEngine:
             self.locked_next = item
             self._changed()
             return item.track, "guest", item
-        recent_ids, recent_keys = self._recently_played_keys()
-        for _ in range(max(1, len(self.filler.tracks))):
-            t = self.filler.next_track()
-            if t is None:
-                break
-            np = self.now_playing
-            if np and np.track.video_id == t.video_id and len(self.filler.tracks) > 1:
+        t = self._pick_filler()
+        if t is None:
+            return None
+        self.locked_filler = t
+        self._changed()
+        return t, "filler", None
+
+    def _pick_filler(self) -> Track | None:
+        """The next playlist song that isn't on now and that no guest just had; failing that, the next one."""
+        ids, keys = self._recently_played_keys()
+        np = self.now_playing
+        spare: int | None = None
+        n = len(self.filler.tracks)
+        for i in range(n):
+            t = self.filler.tracks[(self.filler.index + i) % n]
+            if np and np.track.video_id == t.video_id and n > 1:
                 continue
-            self.locked_filler = t
-            self._changed()
-            return t, "filler", None
-        return None
+            if t.video_id in ids or song_key(t.title, t.artist) in keys:
+                spare = i if spare is None else spare
+                continue
+            self.filler.index = (self.filler.index + i + 1) % n
+            return t
+        if spare is None:
+            return None
+        t = self.filler.tracks[(self.filler.index + spare) % n]
+        self.filler.index = (self.filler.index + spare + 1) % n
+        return t
 
     def release_locked(self) -> None:
         """Put a locked-but-not-started guest song back into the votable queue."""
@@ -527,6 +554,32 @@ class PartyEngine:
             return ordered[0].track
         return self.filler.peek()
 
+    def next_hints(self, n: int = 12) -> list[Track]:
+        """The next songs in order, guests' first and then the party playlist: enough for the agent to carry
+        the party through a long internet outage."""
+        out = [self.locked_next.track] if self.locked_next else []
+        if self.locked_filler:
+            out.append(self.locked_filler)
+        out += [q.track for q in self.ordered_queue()[:n]]
+        k = len(self.filler.tracks)
+        out += [self.filler.tracks[(self.filler.index + i) % k] for i in range(min(k, n))]
+        seen: set[str] = set()
+        return [t for t in out if not (t.video_id in seen or seen.add(t.video_id))][:n]
+
+    def played_elsewhere(self, video_ids: list[str]) -> None:
+        """Songs the agent played on its own while we were unreachable: they've had their turn."""
+        now = self.clock()
+        for vid in video_ids:
+            item = next((q for q in self._all_pending() if q.track.video_id == vid), None)
+            if item:
+                self.queue.pop(item.id, None)
+                if self.locked_next is item:
+                    self.locked_next = None
+                self.history.append(HistoryEntry(item.track, item.guest_id, "guest", now))
+            elif self.filler.peek() and self.filler.peek().video_id == vid:
+                self.history.append(HistoryEntry(self.filler.next_track(), None, "filler", now))
+        self._changed()
+
     def search_dupe_hint(self, video_id: str, title: str, artist: str) -> str | None:
         """Lightweight hint for search results: 'queued' / 'playing' / 'played'."""
         key = song_key(title, artist)
@@ -586,6 +639,23 @@ class PartyEngine:
         self.announcement = snap.get("announcement", "")
         self.version = int(snap.get("version", 0)) + 1
 
-
-def normalize_name_for_compare(name: str) -> str:
-    return fold(name)
+    def recover(self, snap: dict[str, Any]) -> None:
+        """Take over a backup after a restart, keeping what phones that got here first already did."""
+        old = PartyEngine(clock=self.clock)
+        old.restore(snap)  # on the side: a broken backup must not leave us half restored
+        for g in self.guests.values():
+            was = old.guests.get(g.id)
+            if was:
+                was.name, was.last_seen = g.name, max(was.last_seen, g.last_seen)
+            else:
+                old.guests[g.id] = g
+        have = {q.track.video_id for q in old.queue.values()}
+        for q in self._all_pending():
+            if q.track.video_id not in have:
+                old.queue[q.id] = q
+        if not old.filler.tracks:
+            old.filler = self.filler
+        if not old.fallback_url:
+            old.fallback_url = self.fallback_url
+        old.version = max(old.version, self.version) + 1
+        self.__dict__.update(old.__dict__)

@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import logging
 import os
 import shutil
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .agent import Agent, load_catalog
 
@@ -28,6 +30,17 @@ def load_env_file(path: Path) -> None:
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def safe_to_send_token(server: str) -> bool:
+    """https anywhere, plain http only to this PC."""
+    u = urlsplit(server)
+    if u.scheme == "https":
+        return True
+    try:
+        return u.scheme == "http" and (u.hostname == "localhost" or ipaddress.ip_address(u.hostname or "").is_loopback)
+    except ValueError:
+        return False
 
 
 def default_state_dir() -> Path:
@@ -53,7 +66,7 @@ def main() -> None:
     load_env_file(HERE / "agent.env")
     ap = argparse.ArgumentParser(description="Party Jukebox home agent")
     ap.add_argument("--server", default=os.environ.get("SERVER_URL", "http://127.0.0.1:8000"))
-    ap.add_argument("--token", default=os.environ.get("AGENT_TOKEN", "dev-agent-token"))
+    ap.add_argument("--token", default=os.environ.get("AGENT_TOKEN", ""))
     ap.add_argument("--player", choices=["pear", "mock"], default=os.environ.get("PLAYER", "pear"))
     ap.add_argument("--pear-url", default=os.environ.get("PEAR_URL", "http://127.0.0.1:26538"))
     ap.add_argument("--mock-speed", type=float, default=1.0)
@@ -61,6 +74,10 @@ def main() -> None:
     ap.add_argument("--state-dir", default=os.environ.get("STATE_DIR") or str(default_state_dir()))
     ap.add_argument("--no-catalog", action="store_true", help="don't offer catalogue lookups to the server")
     args = ap.parse_args()
+    if not args.token:
+        ap.error("AGENT_TOKEN is not set. Put the same value the server uses in agent/agent.env.")
+    if not safe_to_send_token(args.server):
+        ap.error(f"{args.server} is not encrypted, so the token could be read on the way. Use https://.")
 
     state = Path(args.state_dir)
     state.mkdir(parents=True, exist_ok=True)

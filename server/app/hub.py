@@ -1,7 +1,8 @@
 """Realtime fan-out to phones, the TV and the host screen over WebSockets.
 
 State changes are coalesced (at most ~8 pushes/second) and each client gets a
-view tailored to its role. Slow or dead sockets are dropped, never awaited forever.
+view tailored to its role. Every client has its own outbox and writer, so a phone
+that stopped reading only ever delays itself.
 """
 from __future__ import annotations
 
@@ -9,12 +10,16 @@ import asyncio
 import json
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable
+from typing import Any
+from collections.abc import Callable, Iterable
 
 from fastapi import WebSocket
 
 log = logging.getLogger(__name__)
+MAX_OUTBOX = 200  # messages waiting for one client before we give up on it
+LATEST_ONLY = ("state", "pos")  # only the newest of these is worth sending
 
 
 @dataclass(eq=False)
@@ -25,6 +30,9 @@ class Client:
     connected_at: float = field(default_factory=time.time)
     last_version: int = -1
     status: dict[str, Any] | None = None  # TVs report what they're showing (for the host)
+    outbox: deque[tuple[str, str]] = field(default_factory=deque)  # (kind, text)
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    writer: asyncio.Task | None = None
 
 
 class Hub:
@@ -33,6 +41,7 @@ class Hub:
         self.clients: set[Client] = set()
         self._dirty = asyncio.Event()
         self._task: asyncio.Task | None = None
+        self._closing: set[asyncio.Task] = set()
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._loop())
@@ -45,9 +54,17 @@ class Hub:
 
     def add(self, c: Client) -> None:
         self.clients.add(c)
+        c.writer = asyncio.create_task(self._write(c))
 
     def remove(self, c: Client) -> None:
         self.clients.discard(c)
+        if c.writer:
+            c.writer.cancel()
+
+    def stop(self) -> None:
+        for t in (self._task, *(c.writer for c in self.clients)):
+            if t:
+                t.cancel()
 
     async def _loop(self) -> None:
         while True:
@@ -60,10 +77,8 @@ class Hub:
                 log.exception("state push failed")
 
     async def push_state(self, only: Iterable[Client] | None = None) -> None:
-        targets = list(only) if only is not None else list(self.clients)
         cache: dict[tuple[str, str | None], str] = {}
-        sends = []
-        for c in targets:
+        for c in list(only) if only is not None else list(self.clients):
             key = (c.role, c.guest_id if c.role == "guest" else None)
             if key not in cache:
                 try:
@@ -71,25 +86,47 @@ class Hub:
                 except Exception:  # noqa: BLE001
                     log.exception("render failed for %s", c.role)
                     continue
-            sends.append(self._send_text(c, cache[key]))
-        if sends:
-            await asyncio.gather(*sends)
+            self._post(c, "state", cache[key])
 
     async def send(self, msg: dict[str, Any], roles: Iterable[str] | None = None) -> None:
         text = json.dumps(msg, separators=(",", ":"))
         roles = set(roles) if roles else None
-        await asyncio.gather(*(self._send_text(c, text) for c in list(self.clients)
-                               if roles is None or c.role in roles))
+        for c in list(self.clients):
+            if roles is None or c.role in roles:
+                self._post(c, str(msg.get("type")), text)
 
     async def send_to(self, c: Client, msg: dict[str, Any]) -> None:
-        await self._send_text(c, json.dumps(msg, separators=(",", ":")))
+        self._post(c, str(msg.get("type")), json.dumps(msg, separators=(",", ":")))
 
-    async def _send_text(self, c: Client, text: str) -> None:
+    def _post(self, c: Client, kind: str, text: str) -> None:
+        if kind in LATEST_ONLY:
+            for old in [m for m in c.outbox if m[0] == kind]:
+                c.outbox.remove(old)
+        c.outbox.append((kind, text))
+        c.wake.set()
+        if len(c.outbox) > MAX_OUTBOX:
+            self.remove(c)  # hopelessly behind: it reconnects and starts fresh
+            t = asyncio.create_task(self._close(c))
+            self._closing.add(t)
+            t.add_done_callback(self._closing.discard)
+
+    async def _write(self, c: Client) -> None:
         try:
-            await asyncio.wait_for(c.ws.send_text(text), timeout=5)
-        except Exception:  # noqa: BLE001 - a dead phone must not slow anyone else down
+            while True:
+                await c.wake.wait()
+                c.wake.clear()
+                while c.outbox:
+                    _, text = c.outbox.popleft()
+                    await asyncio.wait_for(c.ws.send_text(text), timeout=10)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - gone, or not reading any more
             self.clients.discard(c)
-            try:
-                await c.ws.close()
-            except Exception:  # noqa: BLE001
-                pass
+            await self._close(c)
+
+    @staticmethod
+    async def _close(c: Client) -> None:
+        try:
+            await asyncio.wait_for(c.ws.close(), timeout=5)
+        except Exception:  # noqa: BLE001
+            pass

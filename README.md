@@ -43,7 +43,7 @@ cd agent; ..\.venv\Scripts\python -m jukebox_agent --server http://127.0.0.1:800
 # or the real player: --player pear
 ```
 
-Open http://127.0.0.1:8000 (guest), `/tv` and `/host` (PIN from `HOST_PIN`, default `mistletoe`). For hot reload, run `npm run dev` in `web/` (it proxies to :8000).
+Open http://127.0.0.1:8000 (guest), `/tv` and `/host` (PIN from `HOST_PIN` in `.env.local`; without one, nobody can sign in). For hot reload, run `npm run dev` in `web/` (it proxies to :8000).
 
 ## Tests
 

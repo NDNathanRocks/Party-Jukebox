@@ -12,7 +12,7 @@ This takes about 20 minutes and costs $0. You need a GitHub account, a Render ac
 
 | Key | Value |
 |---|---|
-| `HOST_PIN` | PIN for `/host` (we use `mistletoe`) |
+| `HOST_PIN` | PIN for `/host`. Pick your own word and keep it out of this public repo |
 | `AGENT_TOKEN` | a long random string. Generate one with `python -c "import secrets;print(secrets.token_urlsafe(32))"` |
 | `SECRET_KEY` | another long random string (signs host logins) |
 | `PUBLIC_URL` | `https://<your-service>.onrender.com` (the address on the QR code) |

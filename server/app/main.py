@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -24,9 +25,12 @@ from .engine import PartyEngine, RuleError
 from .hub import Client, Hub
 from .models import Track
 from .ratelimit import LIMITS, RateLimiter
+from .web import Hardening, client_ip, redact_logs
 
 log = logging.getLogger("jukebox")
 MAX_WS_MSG = 512 * 1024
+GUEST_ID = re.compile(r"^[A-Za-z0-9_-]{16}$")  # what the engine hands out; "host" can never match
+BACKUP_FRESH = 12 * 3600  # a backup younger than this belongs to the party that is going on now
 
 
 # ----------------------------------------------------------------- request bodies
@@ -45,7 +49,6 @@ class RefBody(BaseModel):
 
 class AddBody(BaseModel):
     ref: str = Field(max_length=80)
-    video_hint: str | None = Field(default=None, max_length=20)
 
 
 class AddManyBody(BaseModel):
@@ -98,7 +101,7 @@ class PinBody(BaseModel):
 
 class PlayerBody(BaseModel):
     action: str = Field(max_length=20)
-    value: float | None = None
+    value: float | None = Field(default=None, allow_inf_nan=False)
 
 
 class RulesBody(BaseModel):
@@ -156,11 +159,11 @@ class Party:
         self.hub = Hub(self.render)
         self.conductor = Conductor(self.engine, self.link, self.resolver, lyrics or None, self.hub.notify,
                                    emit=self.hub.send, preload_seconds=cfg.preload_seconds, clock=clock)
-        self.host_tokens_issued = 0
+        self.had_agent = False  # has any agent connected since this process started?
         self.tasks: list[asyncio.Task] = []
         self.last_snapshot_version = -1
         self.last_filler_sig: tuple | None = None
-        self.last_hint: str | None = None
+        self.last_hint: tuple | None = None
 
     @staticmethod
     def _make_catalog(cfg: Settings):
@@ -183,6 +186,7 @@ class Party:
             self.tasks.append(asyncio.create_task(self._load_default_filler()))
 
     async def stop(self) -> None:
+        self.hub.stop()
         for t in self.tasks:
             t.cancel()
 
@@ -192,7 +196,7 @@ class Party:
             return
         for attempt in range(5):
             try:
-                await self.conductor.set_filler(self.cfg.default_filler_url)
+                await self.conductor.set_filler(self.cfg.default_filler_url, only_if_empty=True)
                 return
             except Exception as e:  # noqa: BLE001
                 log.warning("default filler load failed (%s): %r", attempt, e)
@@ -215,10 +219,11 @@ class Party:
                     if await self.link.send({"type": "snapshot", "data": snap}):
                         self.last_snapshot_version = version
                         self.last_filler_sig = sig
-                    hint = self.engine.next_hint()
-                    key = hint.video_id if hint else None
+                    hints = self.engine.next_hints()
+                    key = tuple(t.video_id for t in hints)
                     if key != self.last_hint and await self.link.send(
-                            {"type": "next_hint", "track": hint.to_dict() if hint else None}):
+                            {"type": "next_hint", "track": hints[0].to_dict() if hints else None,
+                             "tracks": [t.to_dict() for t in hints]}):
                         self.last_hint = key
             except Exception:  # noqa: BLE001
                 log.exception("snapshot failed")
@@ -262,6 +267,7 @@ class Party:
         st["media"] = self.conductor.current_media()
         if c.role == "host":
             st["rules_full"] = e.rules.to_dict()
+            st["pin_is_published"] = self.cfg.pin_is_published
             active = e.active_guest_ids()
             st["guests"] = sorted(
                 ({"id": g.id, "name": g.name, "muted": g.muted, "banned": g.banned,
@@ -289,14 +295,14 @@ class Party:
             return False
         msg = f"{kind}.{exp}"
         good = hmac.new(self.cfg.secret_key.encode(), msg.encode(), hashlib.sha256).hexdigest()
-        return kind == "host" and hmac.compare_digest(good, sig) and int(exp) > time.time()
+        return kind == "host" and hmac.compare_digest(good.encode(), sig.encode()) and int(exp) > time.time()
 
 
-def client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.client.host if request.client else "?"
+def _backup_age(snap: Any) -> float:
+    try:
+        return time.time() - float(snap["taken_at"])
+    except (KeyError, TypeError, ValueError):
+        return float("inf")
 
 
 def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=None, clock=time.time) -> FastAPI:
@@ -309,19 +315,25 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         yield
         await party.stop()
 
-    app = FastAPI(title="Party Jukebox", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
+    app = FastAPI(title="Party Jukebox", lifespan=lifespan, redoc_url=None,
+                  docs_url="/api/docs" if cfg.api_docs else None, openapi_url="/api/openapi.json" if cfg.api_docs else None)
     app.state.party = party
     app.add_middleware(GZipMiddleware, minimum_size=800)
+    app.add_middleware(Hardening, https=cfg.on_render)
+    redact_logs()
     E = party.engine
 
-    def limit(kind: str, *keys: str) -> None:
-        per_min, burst = LIMITS[kind]
-        for k in keys:
-            if k and not party.limiter.allow(kind, k, per_min, burst):
+    def limit(request: Request, kind: str, gid: str | None = None) -> None:
+        for k, key in ((kind, gid), (f"{kind}_ip", client_ip(request, cfg.on_render))):
+            if key and k in LIMITS and not party.limiter.allow(k, key, *LIMITS[k]):
                 raise HTTPException(429, {"code": "slow_down", "message": "Whoa, slow down a little! Try again in a moment."})
 
+    def known(guest_id: str | None) -> bool:
+        """Guest ids are the guests' credentials. "host" (who songs added from the host page belong to) isn't one."""
+        return bool(guest_id and GUEST_ID.match(guest_id) and guest_id in E.guests)
+
     def guest(request: Request, x_guest_id: str | None) -> str:
-        if not x_guest_id or x_guest_id not in E.guests:
+        if not x_guest_id or not known(x_guest_id):
             raise HTTPException(401, {"code": "unknown_guest", "message": "Please pick your name again."})
         return x_guest_id
 
@@ -346,19 +358,21 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
 
     @app.get("/api/config")
     async def config(request: Request):
-        return {"public_url": party.public_url(request), "dev": cfg.dev_mode}
+        return {"public_url": party.public_url(request)}
 
     # -------------------------------------------------------------- guests
     @app.post("/api/join")
     async def join(body: JoinBody, request: Request):
-        limit("join", client_ip(request))
-        g = E.join(body.name, guest_id=body.guest_id if body.guest_id in E.guests else None)
+        limit(request, "join")
+        # A phone that was here before a restart asks for its own id back, so its songs are still its own
+        # once the backup arrives.
+        g = E.join(body.name, guest_id=body.guest_id if GUEST_ID.match(body.guest_id or "") else None)
         party.hub.notify()
         return {"guest_id": g.id, "name": g.name}
 
     @app.get("/api/state")
     async def state(request: Request, x_guest_id: str | None = Header(default=None)):
-        c = Client(ws=None, role="guest", guest_id=x_guest_id if x_guest_id in E.guests else None)  # type: ignore[arg-type]
+        c = Client(ws=None, role="guest", guest_id=x_guest_id if known(x_guest_id) else None)  # type: ignore[arg-type]
         if c.guest_id:
             with contextlib.suppress(RuleError):
                 E.touch(c.guest_id)
@@ -367,7 +381,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     @app.get("/api/search")
     async def search(request: Request, q: str = Query(max_length=100), x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
-        limit("search", gid, client_ip(request))
+        limit(request, "search", gid)
         res = await party.resolver.search(q)
         return {"results": [{**t.to_dict(), "ref": f"yt:{t.video_id}",
                              "status": E.search_dupe_hint(t.video_id, t.title, t.artist),
@@ -377,7 +391,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     @app.post("/api/resolve")
     async def resolve(body: TextBody, request: Request, x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
-        limit("resolve", gid, client_ip(request))
+        limit(request, "resolve", gid)
         res = await party.resolver.resolve_text(body.text)
         if res is None:
             return {"kind": "none"}
@@ -397,15 +411,14 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
                 ann(d)
         return res
 
-    async def _add_ref(gid: str, ref: str, video_hint: str | None, as_host: bool = False) -> dict[str, Any]:
-        res = await party.resolver.resolve_ref(ref)
+    async def _add_ref(gid: str, ref: str, as_host: bool = False) -> dict[str, Any]:
+        return await _add_resolved(gid, await party.resolver.resolve_ref(ref), as_host)
+
+    async def _add_resolved(gid: str, res: dict[str, Any], as_host: bool = False) -> dict[str, Any]:
         if res["kind"] != "track":
             return _annotate(res)  # "choose": guest must pick a candidate
         t = Track.from_dict(res["track"])
-        hint = video_hint or res.get("video_hint")
         item = E.add(gid, t, as_host=as_host)
-        if hint:
-            party.conductor.video_hints[t.video_id] = hint
         party.hub.notify()
         name = E.guest_name(gid) or "The host"
         await party.hub.send({"type": "event", "kind": "added", "title": t.title, "artist": t.artist,
@@ -415,17 +428,27 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     @app.post("/api/add")
     async def add(body: AddBody, request: Request, x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
-        limit("add", gid, client_ip(request))
-        return await _add_ref(gid, body.ref, body.video_hint)
+        limit(request, "add", gid)
+        return await _add_ref(gid, body.ref)
 
     @app.post("/api/add_many")
     async def add_many(body: AddManyBody, request: Request, x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
-        limit("add", gid, client_ip(request))
+        limit(request, "add", gid)
         results = []
-        for ref in body.refs[:20]:
+        gate = asyncio.Semaphore(5)
+
+        async def look_up(ref: str) -> dict[str, Any]:
+            async with gate:
+                return await party.resolver.resolve_ref(ref)
+
+        # Match them side by side (each takes a second or two), then add in the order they were picked.
+        found = await asyncio.gather(*(look_up(ref) for ref in body.refs), return_exceptions=True)
+        for ref, res in zip(body.refs, found, strict=True):
             try:
-                r = await _add_ref(gid, ref, None)
+                if isinstance(res, BaseException):
+                    raise res
+                r = await _add_resolved(gid, res)
                 results.append({"ref": ref, **r})
             except RuleError as e:
                 results.append({"ref": ref, "ok": False, "code": e.code, "message": e.message})
@@ -433,12 +456,15 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
                     break
             except LookupError_ as e:
                 results.append({"ref": ref, "ok": False, "code": e.code, "message": e.message})
+            except Exception:  # noqa: BLE001 - one bad lookup must not hide what was added
+                log.exception("adding %s failed", ref)
+                results.append({"ref": ref, "ok": False, "code": "error", "message": "One of those couldn't be added."})
         return {"results": results}
 
     @app.post("/api/vote")
     async def vote(body: VoteBody, request: Request, x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
-        limit("vote", gid)
+        limit(request, "vote", gid)
         item = E.vote(gid, body.item_id, body.value)
         party.hub.notify()
         return {"ok": True, "score": item.score}
@@ -446,6 +472,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     @app.post("/api/remove")
     async def remove(body: ItemBody, request: Request, x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
+        limit(request, "vote", gid)
         E.touch(gid)
         E.remove(body.item_id, guest_id=gid)
         party.hub.notify()
@@ -454,7 +481,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     @app.post("/api/skip")
     async def skip(body: SkipBody, request: Request, x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
-        limit("skip", gid)
+        limit(request, "skip", gid)
         np = E.now_playing
         if body.video_id and (not np or np.track.video_id != body.video_id):
             E.touch(gid)  # a late tap for a song that's already gone: never skip the next one by accident
@@ -481,7 +508,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         g = E.guests[gid]
         if g.banned or g.muted:
             return {"ok": True}  # quietly dropped, like their adds
-        limit("react", gid)
+        limit(request, "react", gid)
         await party.hub.send({"type": "reaction", "emoji": body.emoji, "by": g.name}, ("tv",))
         return {"ok": True}
 
@@ -496,8 +523,12 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
 
     @app.post("/api/host/login")
     async def host_login(body: PinBody, request: Request):
-        limit("pin", client_ip(request))
+        limit(request, "pin")
+        # Guessing from many addresses at once shares one allowance (it only counts wrong PINs).
+        if not party.limiter.has("pin_wrong", "all", *LIMITS["pin_wrong"]):
+            raise HTTPException(429, {"code": "slow_down", "message": "Too many wrong PINs. Wait a minute and try again."})
         if not hmac.compare_digest(body.pin.strip().lower().encode(), cfg.host_pin.strip().lower().encode()):
+            party.limiter.allow("pin_wrong", "all", *LIMITS["pin_wrong"])
             raise HTTPException(401, {"code": "bad_pin", "message": "That's not the PIN."})
         return {"token": party.make_host_token()}
 
@@ -524,7 +555,10 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     @app.post("/api/host/rules")
     async def host_rules(body: RulesBody, authorization: str | None = Header(default=None)):
         host(authorization)
-        E.update_rules(body.patch)
+        try:
+            E.update_rules(body.patch)
+        except ValueError as e:
+            raise HTTPException(422, {"code": "bad_value", "message": f"That setting wasn't saved: {e}."}) from None
         party.hub.notify()
         return {"ok": True, "rules": E.rules.to_dict()}
 
@@ -583,7 +617,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         if "host" not in E.guests:
             g = E.join("Host", guest_id="host")
             g.last_seen = 0  # the host doesn't count as an active voter
-        res = await _add_ref("host", body.ref, body.video_hint, as_host=True)
+        res = await _add_ref("host", body.ref, as_host=True)
         if res.get("item_id"):
             E.move_to_top(res["item_id"])
             party.hub.notify()
@@ -601,18 +635,25 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
     # ---------------------------------------------------------- websockets
     @app.websocket("/ws")
     async def ws_clients(ws: WebSocket, role: str = "guest", guest_id: str | None = None, token: str | None = None):
-        ip = ws.headers.get("x-forwarded-for", ws.client.host if ws.client else "?").split(",")[0].strip()
-        if not party.limiter.allow("ws", ip, *LIMITS["ws"]):
+        if not party.limiter.allow("ws_ip", client_ip(ws, cfg.on_render), *LIMITS["ws_ip"]):
             await ws.close(code=4429)
             return
         if role not in ("guest", "tv", "host"):
             await ws.close(code=4400)
             return
-        if role == "host" and not party.check_host_token(token):
-            await ws.close(code=4401)
-            return
         await ws.accept()
-        c = Client(ws=ws, role=role, guest_id=guest_id if guest_id in E.guests else None)
+        # Phones and the host say who they are in their first message, not in the address: addresses end up
+        # in logs. (?guest_id= and ?token= still work for tools.)
+        if (role == "host" and not token) or (role == "guest" and not guest_id):
+            with contextlib.suppress(asyncio.TimeoutError, ValueError, AttributeError, WebSocketDisconnect):
+                first = json.loads((await asyncio.wait_for(ws.receive_text(), 5))[:2000])
+                if first.get("type") == "auth":
+                    guest_id, token = first.get("guest_id"), first.get("token")
+        if role == "host" and not party.check_host_token(token if isinstance(token, str) else None):
+            with contextlib.suppress(Exception):
+                await ws.close(code=4401)
+            return
+        c = Client(ws=ws, role=role, guest_id=guest_id if isinstance(guest_id, str) and known(guest_id) else None)
         party.hub.add(c)
         try:
             if c.guest_id:
@@ -627,7 +668,11 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
                     continue
                 with contextlib.suppress(Exception):
                     msg = json.loads(raw)
-                    if msg.get("type") == "tv_status" and role == "tv":
+                    if msg.get("type") == "auth" and role == "guest":  # joined (again) on an open page
+                        gid = msg.get("guest_id")
+                        c.guest_id = gid if isinstance(gid, str) and known(gid) else None
+                        await party.hub.push_state([c])
+                    elif msg.get("type") == "tv_status" and role == "tv":
                         new = clean_tv_status(msg)
                         old = c.status or {}
                         c.status = new
@@ -648,8 +693,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
                 party.hub.notify()  # the host's TV list changes
 
     @app.websocket("/ws/agent")
-    async def ws_agent(ws: WebSocket, token: str | None = None):
-        auth = (ws.headers.get("authorization") or "").removeprefix("Bearer ").strip() or (token or "")
+    async def ws_agent(ws: WebSocket):
+        auth = (ws.headers.get("authorization") or "").removeprefix("Bearer ").strip()
         if not hmac.compare_digest(auth.encode(), cfg.agent_token.encode()):
             await ws.close(code=4401)
             return
@@ -659,43 +704,52 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         except Exception:  # noqa: BLE001
             await ws.close(code=4400)
             return
-        if hello.get("type") != "hello":
+        if not isinstance(hello, dict) or hello.get("type") != "hello":
             await ws.close(code=4400)
             return
         await party.link.attach(ws, hello)
         party.last_hint = None  # resend the offline hint to the new connection
         party.last_filler_sig = None  # and the full filler with the next snapshot
         log.info("agent connected: %s", {k: hello.get(k) for k in ("agent_version", "player", "player_connected")})
-        snap = hello.get("snapshot")
-        if snap and not E.guests and not E.queue:
+        snap = hello.pop("snapshot", None)
+        # After a restart, phones are often back before the agent: that isn't a new party. Take the backup
+        # over and keep what they did meanwhile.
+        empty = not E.guests and not E.queue
+        if snap and (empty or (not party.had_agent and _backup_age(snap) < BACKUP_FRESH)):
             try:
-                E.restore(snap)
+                E.recover(snap)
                 log.info("restored party from agent snapshot (%d guests, %d queued)", len(E.guests), len(E.queue))
             except Exception:  # noqa: BLE001
                 log.exception("snapshot restore failed")
+        party.had_agent = True
+        played = hello.get("played_offline")
+        if isinstance(played, list) and played:
+            E.played_elsewhere([v for v in played[:200] if isinstance(v, str)])
         party.hub.notify()
         try:
             while True:
                 raw = await ws.receive_text()
                 if len(raw) > MAX_WS_MSG:
                     continue
-                msg = json.loads(raw)
                 party.link.last_seen = time.time()
-                t = msg.get("type")
-                if t in ("ack", "rpc_result", "pong_reply"):
-                    party.link.resolve_reply(msg)
-                elif t == "pong":
-                    pass
-                else:
-                    await party.conductor.on_agent_message(msg)
+                try:
+                    msg = json.loads(raw)
+                    t = msg.get("type")
+                    if t in ("ack", "rpc_result"):
+                        party.link.resolve_reply(msg)
+                    elif t != "pong":
+                        await party.conductor.on_agent_message(msg)
+                except Exception:  # noqa: BLE001 - one odd message must not cost us the connection
+                    log.exception("could not handle a message from the agent")
         except WebSocketDisconnect:
             pass
         except Exception:  # noqa: BLE001
             log.exception("agent ws error")
         finally:
             party.link.detach(ws)
-            party.engine.release_locked() if party.conductor.handed else None
-            party.conductor.handed = None
+            if not party.link.connected and party.conductor.handed:  # a newer agent may have taken over already
+                party.conductor.handed = None
+                E.release_locked()
             log.info("agent disconnected")
             party.hub.notify()
 

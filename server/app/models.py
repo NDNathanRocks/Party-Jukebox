@@ -6,6 +6,7 @@ server restart (Render free tier has no persistent disk).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -26,7 +27,7 @@ class Track:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Track":
+    def from_dict(cls, d: dict[str, Any]) -> Track:
         return cls(
             video_id=d["video_id"],
             title=d["title"],
@@ -64,7 +65,7 @@ class QueueItem:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "QueueItem":
+    def from_dict(cls, d: dict[str, Any]) -> QueueItem:
         return cls(
             id=d["id"],
             track=Track.from_dict(d["track"]),
@@ -89,7 +90,7 @@ class Guest:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Guest":
+    def from_dict(cls, d: dict[str, Any]) -> Guest:
         return cls(**{k: d[k] for k in ("id", "name", "joined_at", "last_seen")},
                    muted=d.get("muted", False), banned=d.get("banned", False))
 
@@ -122,13 +123,18 @@ class Rules:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Rules":
+    def from_dict(cls, d: dict[str, Any]) -> Rules:
+        """From a backup: keep whatever is valid."""
         r = cls()
-        r.update(d)
+        for k, v in d.items():
+            try:
+                r.update({k: v})
+            except ValueError:
+                pass
         return r
 
     def update(self, d: dict[str, Any]) -> None:
-        """Apply a partial update, validating/clamping each field."""
+        """Apply a partial update, clamping each field. Raises ValueError (changing nothing) on a bad value."""
         ints = {
             "max_waiting_per_guest": (1, 50),
             "max_song_seconds": (60, 60 * 60),
@@ -137,19 +143,33 @@ class Rules:
             "fairness_window": (1, 20),
             "fairness_max_in_window": (1, 20),
         }
+
+        def num(k: str, v: Any, lo: float, hi: float) -> float:
+            if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+                raise ValueError(f"{k} must be a number")
+            try:
+                f = float(v)
+            except ValueError:
+                raise ValueError(f"{k} must be a number") from None
+            if not math.isfinite(f):
+                raise ValueError(f"{k} must be a number")
+            return max(lo, min(hi, f))
+
+        out: dict[str, Any] = {}
         for k, v in d.items():
             if k in ints:
-                lo, hi = ints[k]
-                setattr(self, k, max(lo, min(hi, int(v))))
+                out[k] = int(num(k, v, *ints[k]))
             elif k == "skip_threshold":
-                self.skip_threshold = max(0.05, min(1.0, float(v)))
+                out[k] = num(k, v, 0.05, 1.0)
             elif k in ("christmas_only", "allow_downvotes", "adds_paused"):
-                setattr(self, k, bool(v))
-            elif k == "tv_mode" and v in TV_MODES:
-                self.tv_mode = v
-            elif k == "lyrics_size" and v in ("s", "m", "l", "xl"):
-                self.lyrics_size = v
+                if not isinstance(v, bool):
+                    raise ValueError(f"{k} must be on or off")
+                out[k] = v
+            elif k == "tv_mode" and v in TV_MODES or k == "lyrics_size" and v in ("s", "m", "l", "xl"):
+                out[k] = v
             elif k == "speaker_delay":
-                self.speaker_delay = round(max(0.0, min(3.0, float(v))) * 4) / 4
+                out[k] = round(num(k, v, 0.0, 3.0) * 4) / 4
             elif k in ("lyrics_offset", "video_offset"):
-                setattr(self, k, round(max(-5.0, min(5.0, float(v))) * 4) / 4)
+                out[k] = round(num(k, v, -5.0, 5.0) * 4) / 4
+        for k, v in out.items():
+            setattr(self, k, v)

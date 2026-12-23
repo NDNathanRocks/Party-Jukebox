@@ -68,7 +68,7 @@ These are the calls made while building overnight (Dec 13), each with the reason
 ## Security and abuse
 
 - Secrets live only in Render env vars and in git-ignored `.env.local` / `agent/agent.env`. **The GitHub repo is public**, so that matters, and it was checked before pushing.
-- **Host:** the PIN `mistletoe` is case-insensitive and gets a signed token that lasts 3 days. PIN attempts are rate-limited per IP.
+- **Host:** the PIN (`HOST_PIN`) is case-insensitive and gets a signed token that lasts 3 days. PIN attempts are rate-limited per address, and wrong ones are capped across all addresses together.
 - **Agent:** a 256-bit bearer token over `wss://`. Pear's API is only called on `localhost`.
 - **Rate limits** per guest and per IP: adds 8 a minute, searches 40, resolves 20, votes 90, joins 6 per IP. On top of that, a 300-song queue cap and input length limits on every field.
 - Guests can only act through server-resolved song refs; the client can't inject arbitrary titles. Guest ids are secret and never shown to other guests.

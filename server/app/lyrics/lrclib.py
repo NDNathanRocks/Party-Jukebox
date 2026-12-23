@@ -61,8 +61,6 @@ def parse_lrc(lrc: str) -> list[dict[str, Any]]:
 
 
 def acceptable(track: Track, rec: dict[str, Any]) -> bool:
-    if rec.get("instrumental"):
-        return True
     dur = rec.get("duration") or 0
     if track.duration and dur and abs(track.duration - dur) > 3:
         return False

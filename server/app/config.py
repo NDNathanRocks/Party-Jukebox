@@ -1,6 +1,7 @@
 """Settings from environment variables. Secrets never live in the repo."""
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 from dataclasses import dataclass, field
@@ -23,12 +24,27 @@ def _load_env_files() -> None:
 
 
 _load_env_files()
+log = logging.getLogger("jukebox")
+
+# PINs that have been printed in this (public) repository. They still work, so nobody is locked out on
+# the night, but the host page keeps asking for a new one.
+PUBLISHED_PINS = {"mistletoe"}
+
+
+def _secret(name: str) -> str:
+    """A required secret. Never fall back to a value from the source: a missing one gets a random value, so
+    a forgotten setting locks people out instead of letting everyone in."""
+    v = os.environ.get(name, "").strip()
+    if v:
+        return v
+    log.warning("%s is not set: using a random one, so nobody can sign in with it. See .env.example", name)
+    return secrets.token_urlsafe(24)
 
 
 @dataclass
 class Settings:
-    host_pin: str = field(default_factory=lambda: os.environ.get("HOST_PIN", "mistletoe"))
-    agent_token: str = field(default_factory=lambda: os.environ.get("AGENT_TOKEN", "dev-agent-token"))
+    host_pin: str = field(default_factory=lambda: _secret("HOST_PIN"))
+    agent_token: str = field(default_factory=lambda: _secret("AGENT_TOKEN"))
     secret_key: str = field(default_factory=lambda: os.environ.get("SECRET_KEY") or secrets.token_hex(32))
     public_url: str = field(default_factory=lambda: os.environ.get("PUBLIC_URL", "").rstrip("/"))
     spotify_client_id: str = field(default_factory=lambda: os.environ.get("SPOTIFY_CLIENT_ID", ""))
@@ -42,9 +58,13 @@ class Settings:
     lyrics: str = field(default_factory=lambda: os.environ.get("LYRICS", "lrclib"))  # lrclib | off
     preload_seconds: float = field(default_factory=lambda: float(os.environ.get("PRELOAD_SECONDS", "12")))
 
+    api_docs: bool = field(default_factory=lambda: os.environ.get("API_DOCS", "") == "1")
+    # Render (behind Cloudflare) vouches for the caller's address in CF-Connecting-IP; anyone else could fake it.
+    on_render: bool = field(default_factory=lambda: bool(os.environ.get("RENDER")))
+
     @property
-    def dev_mode(self) -> bool:
-        return self.agent_token == "dev-agent-token"
+    def pin_is_published(self) -> bool:
+        return self.host_pin.strip().lower() in PUBLISHED_PINS
 
 
 settings = Settings()

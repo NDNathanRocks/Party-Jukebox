@@ -1,0 +1,16 @@
+line-length = 140
+extend-exclude = [".venv", "web"]
+target-version = "py312"
+[lint]
+select = ["E", "F", "W", "B", "UP", "ASYNC", "RUF006", "S", "C4", "PIE", "SIM"]
+ignore = [
+  "S101",   # asserts are fine
+  "S110",   # deliberate, commented "best effort" blocks
+  "S311",   # random is only used for shuffling and jitter
+  "SIM105", # try/except/pass reads fine with its comment
+  "ASYNC109", "ASYNC240", "ASYNC110",  # timeouts as arguments, tiny file reads, simple polling loops
+]
+[lint.per-file-ignores]
+"server/tests/*" = ["S", "ASYNC", "B", "SIM", "E702", "E741"]  # compact one-line set-ups read fine
+"sim/*" = ["S", "ASYNC", "SIM"]
+"server/tools/*" = ["S", "E402"]

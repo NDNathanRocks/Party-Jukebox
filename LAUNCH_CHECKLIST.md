@@ -6,7 +6,7 @@ Do this once in the next few days, and again on **Dec 25, about an hour before g
 |---|---|
 | Guest page | https://party-jukebox-gkzm.onrender.com |
 | TV | https://party-jukebox-gkzm.onrender.com/tv |
-| Host | https://party-jukebox-gkzm.onrender.com/host (PIN **mistletoe**) |
+| Host | https://party-jukebox-gkzm.onrender.com/host (PIN: the `HOST_PIN` you set on Render) |
 | Render dashboard | https://dashboard.render.com/web/srv-dcf998nf3r2c73854n9g |
 
 Pear Desktop is already installed (v3.12.1, it appears as "YouTube Music" in the Start menu), and `agent\agent.env` already holds the server address and agent token.
@@ -42,7 +42,7 @@ Pear Desktop is already installed (v3.12.1, it appears as "YouTube Music" in the
 
 ## 5. Host screen (2 minutes)
 
-- [ ] On your phone, open `/host` and enter the PIN **mistletoe**. Check that all three status dots are green.
+- [ ] On your phone, open `/host` and enter your PIN (the `HOST_PIN` you set on Render). Check that all three status dots are green.
 - [ ] Try **Pause** then **Play**, and move the volume slider.
 - [ ] Switch the TV mode to **Lyrics only**, then back to **Video + lyrics**. Pick a lyrics size that reads well from the couch.
 - [ ] **Calibrate timing** with the real speakers on: during a song with clear vocals, watch the TV. If both the lyrics and the video run ahead of what you hear, tap **More** on *Speaker delay* (0.25 s per tap) until they line up; Bluetooth speakers and soundbars usually need 0.25–0.5 s. Then, only if one of them is still off, nudge *Lyrics timing* or *Video timing* on its own. Tapping a middle value resets it.

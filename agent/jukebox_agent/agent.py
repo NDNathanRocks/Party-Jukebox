@@ -5,6 +5,7 @@
 * Keeps the free-tier server awake with a light HTTP ping.
 * Stores the server's party snapshots on disk and offers them back after a
   server restart, so the queue survives.
+* Carries the party on alone, in the right order, while the cloud is unreachable.
 * Can run catalogue lookups for the server from this (residential) IP.
 """
 from __future__ import annotations
@@ -15,7 +16,6 @@ import logging
 import os
 import random
 import sys
-import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -26,7 +26,7 @@ import websockets
 from .players.base import Player, PlayerError
 
 log = logging.getLogger("agent")
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def _jsonable(x: Any) -> Any:
@@ -55,9 +55,15 @@ class Agent:
         self.server_connected = False
         self._send_lock = asyncio.Lock()
         self._stop = asyncio.Event()
-        self.next_hint: dict[str, Any] | None = None
-        self._autopilot_done: str | None = None
+        self.hints: list[dict[str, Any]] = []  # what to play next, in order, if the cloud goes away
+        self._queued_alone: list[str] = []  # songs we handed the player ourselves during an outage
+        self._played_alone: list[str] = []  # the ones of those that started
+        self._tasks: set[asyncio.Task] = set()
         self._filler: dict[str, Any] | None = None
+
+    @property
+    def next_hint(self) -> dict[str, Any] | None:
+        return self.hints[0] if self.hints else None
 
     # ---------------------------------------------------------------- I/O
     async def emit(self, msg: dict[str, Any]) -> None:
@@ -109,27 +115,33 @@ class Agent:
         self._stop.set()
 
     async def _autopilot_loop(self) -> None:
-        """If the cloud is unreachable when a song is about to end, queue the next one ourselves.
+        """While the cloud is unreachable, queue the next song ourselves as each one is about to end.
 
-        The server keeps us told what should play next (``next_hint``), so the music never
-        stops and YouTube's autoplay never takes over during an internet blip.
+        The server keeps us told what should play next (``next_hint``: the next dozen, in order), so the music
+        never stops and YouTube's autoplay never takes over, even if the internet is out for a while. Which
+        ones we played is reported when we reconnect, so nothing plays twice.
         """
         while True:
             await asyncio.sleep(1)
             try:
-                if self.server_connected or not self.player.connected or not self.next_hint:
-                    continue
                 cur = self.player.current()
-                hint = self.next_hint
+                if cur and cur["video_id"] in self._queued_alone and cur["video_id"] not in self._played_alone:
+                    self._played_alone.append(cur["video_id"])
+                if self.server_connected or not self.player.connected:
+                    continue
                 if not cur or not cur.get("is_playing") or not cur.get("duration"):
                     continue
-                if hint["video_id"] in (cur["video_id"], self._autopilot_done):
+                if self._queued_alone and self._queued_alone[-1] not in (cur["video_id"], *self._played_alone):
+                    continue  # ours is lined up already
+                hint = next((h for h in self.hints if h["video_id"] != cur["video_id"]
+                             and h["video_id"] not in self._queued_alone), None)
+                if not hint:
                     continue
                 lead = 12 * max(1.0, getattr(self.player, "speed", 1.0) / 6)  # mock players run fast
                 if cur["duration"] - cur["position"] <= lead:
                     log.warning("cloud unreachable: queueing %s myself", hint.get("title"))
                     await self.player.queue_next(**{k: hint.get(k) for k in ("video_id", "title", "artist", "duration", "thumbnail")})
-                    self._autopilot_done = hint["video_id"]
+                    self._queued_alone.append(hint["video_id"])
             except Exception as e:  # noqa: BLE001
                 log.warning("autopilot failed: %r", e)
 
@@ -151,25 +163,30 @@ class Agent:
                     open_timeout=60,  # free-tier server may be waking up
                     ping_interval=20, ping_timeout=30, max_size=8 * 1024 * 1024,
                 ) as ws:
+                    cur = self.player.current()
+                    now_id = cur["video_id"] if cur else None
                     hello = {"type": "hello", "agent_version": VERSION, "player": self.player.name,
                              "player_connected": self.player.connected, "catalog": self.catalog is not None,
-                             "snapshot": self.load_snapshot()}
+                             "snapshot": self.load_snapshot(),
+                             # finished while we were on our own (the current song is announced below)
+                             "played_offline": [v for v in self._played_alone if v != now_id]}
                     await ws.send(json.dumps(hello))
+                    self._queued_alone, self._played_alone = [], []
                     self.ws = ws
                     self.server_connected = True
                     backoff = 1.0
                     log.info("connected to server %s", self.server)
-                    cur = self.player.current()
                     if cur and self.player.connected:
                         await self.emit(cur)
                     async for raw in ws:
-                        msg = json.loads(raw)
-                        asyncio.create_task(self._handle(msg))
+                        t = asyncio.create_task(self._handle(json.loads(raw)))
+                        self._tasks.add(t)  # asyncio only keeps weak references
+                        t.add_done_callback(self._tasks.discard)
             except websockets.InvalidStatus as e:
                 code = getattr(e.response, "status_code", "?")
                 log.error("server refused connection (%s). Check AGENT_TOKEN and SERVER_URL.", code)
                 backoff = max(backoff, 10)
-            except (OSError, websockets.WebSocketException, asyncio.TimeoutError) as e:
+            except (TimeoutError, OSError, websockets.WebSocketException) as e:
                 log.warning("server connection lost/unavailable: %r", e)
             except Exception:  # noqa: BLE001
                 log.exception("unexpected server loop error")
@@ -191,7 +208,8 @@ class Agent:
             except Exception:  # noqa: BLE001
                 log.exception("could not save snapshot")
         elif t == "next_hint":
-            self.next_hint = msg.get("track")
+            one = msg.get("track")
+            self.hints = msg.get("tracks") or ([one] if one else [])
         elif t == "ping":
             await self.emit({"type": "pong", "t": msg.get("t")})
         elif t == "rpc":

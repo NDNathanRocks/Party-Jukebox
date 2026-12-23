@@ -185,7 +185,7 @@ class PearPlayer:
             except websockets.InvalidStatus as e:
                 log.warning("Pear rejected websocket (%s); re-authenticating", e)
                 self.token = None
-            except (OSError, httpx.HTTPError, websockets.WebSocketException, PlayerError, asyncio.TimeoutError) as e:
+            except (TimeoutError, OSError, httpx.HTTPError, websockets.WebSocketException, PlayerError) as e:
                 if self.connected or backoff <= 1:
                     log.warning("Pear not reachable (%s). Is Pear running with the API Server plugin on?", e)
             except Exception:  # noqa: BLE001
@@ -298,7 +298,7 @@ class PearPlayer:
             self._changed.clear()
             try:
                 await asyncio.wait_for(self._changed.wait(), timeout=max(0.05, end - time.time()))
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
         return self._last_video == video_id
 

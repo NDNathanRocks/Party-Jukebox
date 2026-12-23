@@ -115,7 +115,7 @@ class Sim:
         party = self.app.state.party
         # filler so there is never silence
         party.engine.filler.name = "Sim filler"
-        party.engine.filler.tracks = [t for t in TRACKS[:27]]
+        party.engine.filler.tracks = list(TRACKS[:27])
         self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="warning"))
         self.server_task = asyncio.create_task(self.server.serve())
         while not self.server.started:
@@ -139,10 +139,10 @@ class Sim:
 
     # ------------------------------------------------------------ guests
     async def join_all(self, c: httpx.AsyncClient):
-        for i, n in enumerate(NAMES):
-            r = await c.post("/api/join", json={"name": n}, headers={"X-Forwarded-For": f"10.0.0.{i + 1}"})
+        for n in NAMES:  # all from one address, like phones on the home Wi-Fi
+            r = await c.post("/api/join", json={"name": n})
             r.raise_for_status()
-            self.guests[n] = {"X-Guest-Id": r.json()["guest_id"], "X-Forwarded-For": f"10.0.0.{i + 1}"}
+            self.guests[n] = {"X-Guest-Id": r.json()["guest_id"]}
 
     async def guest_turn(self, c: httpx.AsyncClient, name: str):
         h = self.guests[name]

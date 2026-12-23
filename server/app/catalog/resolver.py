@@ -9,7 +9,8 @@ import logging
 import re
 import time
 from collections import OrderedDict
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from ..models import Track
 from ..textnorm import core_title, fold, primary_artist, similarity, split_artists
@@ -23,6 +24,11 @@ NOT_A_REAL_VIDEO = re.compile(
     r"\blyric|\bletra|traduc|legenda|subtitul|\bsub espa|\bkaraoke|\bcover\b|\blive\b|\baudio\b|"
     r"visuali[sz]er|instrumental|\b8d\b|slowed|sped up|reaction|tutorial|\bfan ?made\b|\bremix\b"
 )
+
+
+# what a phone may send back to us as a song: these end up in outgoing URLs
+YT_REF = re.compile(r"^yt:[A-Za-z0-9_-]{6,20}$")
+SP_REF = re.compile(r"^sp:[A-Za-z0-9]{22}$")
 
 
 class TTLCache:
@@ -78,6 +84,7 @@ class Resolver:
         self.fallback_catalog = fallback_catalog
         self.cache = TTLCache()
         self.tracks = TTLCache(maxsize=5000, ttl=6 * 3600)  # video_id -> Track seen in results
+        self.video_hints = TTLCache(maxsize=2000, ttl=12 * 3600)  # song id -> the music video a guest linked to
         self.unplayable: set[str] = set()  # ids the player reported as blocked/unavailable where it is
 
     async def _run(self, fn: Callable, *args, cache_key: Any = None, ttl: float | None = None) -> Any:
@@ -115,11 +122,11 @@ class Resolver:
         except Exception:
             fb = self.fallback_catalog() if self.fallback_catalog else None
             if not fb:
-                raise LookupError_("catalog_down", "Search is having a moment. Try again in a few seconds.")
+                raise LookupError_("catalog_down", "Search is having a moment. Try again in a few seconds.") from None
             try:
                 return await self._run(getattr(fb, method), *args, cache_key=cache_key)
             except Exception:
-                raise LookupError_("catalog_down", "Search is having a moment. Try again in a few seconds.")
+                raise LookupError_("catalog_down", "Search is having a moment. Try again in a few seconds.") from None
 
     def _remember(self, tracks: list[Track]) -> None:
         for t in tracks:
@@ -232,10 +239,9 @@ class Resolver:
             for s in pl.tracks:
                 if s.source_id:
                     self.cache.set(("sp", s.source_id), s)
-            return {"kind": "playlist", "name": pl.name, "items": [source_view(s) for s in pl.tracks[:200]]}
+            return {"kind": "playlist", "name": pl.name, "items": [source_view(s) for s in pl.tracks[:200] if s.source_id]}
         if ref.kind == "yt_video":
-            t, alt = await self._from_video(ref.id)
-            return {"kind": "track", "track": track_view(t), "video_hint": alt}
+            return {"kind": "track", "track": track_view(await self._from_video(ref.id))}
         if ref.kind in ("yt_playlist", "yt_album"):
             pl = await self._cat("get_playlist", ref.id, 200, cache_key=("pl", ref.id))
             if not pl or not pl.tracks:
@@ -295,8 +301,8 @@ class Resolver:
             out.append(t)
         return out[:limit]
 
-    async def _from_video(self, video_id: str) -> tuple[Track, str | None]:
-        """A YouTube video id -> the track to play (prefer official audio) + optional video id for the TV."""
+    async def _from_video(self, video_id: str) -> Track:
+        """A YouTube video id -> the track to play (prefer official audio). The video is remembered for the TV."""
         info: VideoInfo | None = await self._cat("get_video", video_id, cache_key=("vi", video_id))
         if not info:
             raise LookupError_("not_found", "That video isn't available.")
@@ -310,20 +316,18 @@ class Resolver:
                 m = None
             if m and m.best and m.confident and m.best.video_type == "MUSIC_VIDEO_TYPE_ATV":
                 self._remember([m.best.track])
-                return m.best.track, info.video_id
+                self.video_hints.set(m.best.track.video_id, info.video_id)
+                return m.best.track
         self._remember([as_track])
-        return as_track, None
+        return as_track
 
     async def resolve_ref(self, ref: str) -> dict[str, Any]:
         """Turn a ref picked by a guest ("yt:<id>" or "sp:<id>") into a track or a choice."""
-        if ref.startswith("yt:"):
+        if YT_REF.match(ref):
             vid = ref[3:]
             known = self.tracks.get(vid)
-            if known:
-                return {"kind": "track", "track": track_view(known)}
-            t, alt = await self._from_video(vid)
-            return {"kind": "track", "track": track_view(t), "video_hint": alt}
-        if ref.startswith("sp:"):
+            return {"kind": "track", "track": track_view(known or await self._from_video(vid))}
+        if SP_REF.match(ref):
             return await self.resolve_ref_link(LinkRef("spotify_track", ref[3:]))
         raise LookupError_("bad_ref", "Something went wrong picking that song.")
 

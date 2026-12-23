@@ -1,7 +1,8 @@
 """Player backend interface. Pear Desktop and the mock player both implement it."""
 from __future__ import annotations
 
-from typing import Any, Awaitable, Callable, Protocol
+from typing import Any, Protocol
+from collections.abc import Awaitable, Callable
 
 # Normalised events a player emits (sent to the server as-is):
 #   {"type": "player_status", "connected": bool}

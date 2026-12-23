@@ -120,6 +120,8 @@ class MockPlayer:
     async def queue_next(self, video_id: str, **meta: Any) -> None:
         self._require()
         self._check_playable(video_id)
+        if self.queue and self.queue[0]["video_id"] == video_id:
+            return  # already lined up (the Pear player checks this too)
         self.queue.insert(0, self._meta(video_id, meta))
 
     def _hiccup(self) -> None:

@@ -25,11 +25,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.catalog.matcher import SourceTrack, _variants  # noqa: E402
+from app.catalog.matcher import _variants  # noqa: E402
 from app.catalog.resolver import Resolver  # noqa: E402
 from app.catalog.spotify import SpotifyChain, SpotifyEmbed  # noqa: E402
 from app.catalog.ytmusic import YTMusicCatalog  # noqa: E402
-from app.models import Track  # noqa: E402
 from app.textnorm import core_title, fold, primary_artist, similarity  # noqa: E402
 
 CASES = ROOT / "tests" / "data" / "match_cases.json"
@@ -102,7 +101,8 @@ async def run(cases: list[dict]) -> dict:
             out = {**case, "secs": round(time.time() - t0, 2)}
             if res and res["kind"] == "track":
                 good = ok_match(case, res["track"])
-                out.update(outcome="correct" if good else "wrong", got=f'{res["track"]["title"]} / {res["track"]["artist"]} ({res["track"]["duration"]}s)')
+                out.update(outcome="correct" if good else "wrong",
+                           got=f'{res["track"]["title"]} / {res["track"]["artist"]} ({res["track"]["duration"]}s)')
             elif res and res["kind"] == "choose":
                 hit = any(ok_match(case, c) for c in res["candidates"])
                 out.update(outcome="asked_ok" if hit else "asked_miss",
