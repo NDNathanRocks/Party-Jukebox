@@ -264,6 +264,16 @@ test("when the host pauses, the TV and the phones say so", async () => {
   await sol.getByText("Paused by the host").waitFor({ state: "detached" });
 });
 
+test("music paused at the PC shows on the phones, which can't vote to skip until it's back", async () => {
+  const phone = await party.guest("Ola");
+  await party.do("pause");
+  await phone.locator(".g-skip", { hasText: "Paused" }).waitFor();
+  assert.ok(await phone.locator(".g-skip").isDisabled());
+  assert.equal(await phone.getByText("Paused by the host").count(), 0);
+  await party.do("play");
+  await phone.locator(".g-skip", { hasText: "Skip" }).waitFor();
+});
+
 test("the message about a new song doesn't cover the song, and a removed one can come back", async () => {
   const uma = await party.guest("Uma");
   await uma.getByRole("button", { name: "Add a song" }).click();

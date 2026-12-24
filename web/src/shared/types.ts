@@ -76,10 +76,14 @@ export interface Media {
 }
 
 export interface PlayerStatus {
-  agent: boolean;
-  player: boolean;
+  /** the TV and the host only */
+  agent?: boolean;
+  /** the TV and the host only */
+  player?: boolean;
   player_kind?: string;
   host_paused?: boolean;
+  /** by the host or at the PC; phones only */
+  paused?: boolean;
   last_error?: string;
   online?: boolean;
   /** what the host last set, or null */

@@ -6,6 +6,7 @@ Nothing leaves the machine. For trying the pages out, and for the browser tests 
 
 Type a command and press Enter:
     skip-to 5       jump to 5 seconds before the end of the song
+    pause, play     as if someone at the PC pressed it there
     agent off|on    unplug the party PC, or plug it back in
     restart         restart the server (the party comes back from the agent's backup)
     quit
@@ -136,6 +137,8 @@ class Demo:
             await self.player.seek(max(0, self.player.cur["duration"] - float(arg or 5)))
         elif what == "agent":
             await (self.agent_off() if arg == "off" else self.agent_on())
+        elif what in ("pause", "play"):
+            await getattr(self.player, what)()
         elif what == "restart":
             await self.stop_server()
             await self.start_server()

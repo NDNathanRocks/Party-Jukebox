@@ -57,8 +57,7 @@ export function NowPlaying({ st, offset, onErr, say }: { st: PartyState | null; 
     }
   };
   const byHost = !!st.player.host_paused;
-  const over = !!np.duration && np.position >= np.duration - 2; // run out, not paused
-  const paused = byHost || (!np.is_playing && !over && st.player.player);
+  const paused = byHost || !!st.player.paused;
   const share = np.skip_needed ? Math.min(1, np.skip_votes / np.skip_needed) : 0;
   return (
     <div className="g-np">

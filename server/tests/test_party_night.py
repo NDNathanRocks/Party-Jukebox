@@ -43,7 +43,9 @@ async def test_restart_with_phones_back_before_the_agent_keeps_the_queue(rig):
         a, b = await join(c, "Ana"), await join(c, "Ben")
         for g, q in ((a, "dancing queen"), (a, "september"), (b, "toxic")):
             assert (await c.post("/api/add", json={"ref": await search_ref(c, g, q)}, headers=g)).json()["ok"]
-        await wait_for(lambda: rig.party.last_snapshot_version == rig.party.engine.version, msg="backed up")
+        # in the agent's file, not just on its way there: the agent is stopped next
+        await wait_for(lambda: all(t in json.dumps(rig.agent.load_snapshot() or {})
+                                   for t in ("Dancing Queen", "September", "Toxic")), msg="backed up")
     await rig.stop_agent()
     await wait_for(lambda: not rig.party.link.connected, msg="agent gone")
     await rig.stop_server()

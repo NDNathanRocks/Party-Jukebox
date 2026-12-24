@@ -212,8 +212,8 @@ function Status({ st, connected }: { st: PartyState; connected: boolean }) {
   const p = st.player;
   const parts: [string, boolean][] = [
     ["Server", connected],
-    ["Party PC", p.agent],
-    ["Player", p.player],
+    ["Party PC", !!p.agent],
+    ["Player", !!p.player],
   ];
   const tvs = st.clients?.tv ?? 0;
   return (

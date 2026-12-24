@@ -66,8 +66,11 @@ async def test_host_auth_and_controls(rig):
         assert r.json()["rules"]["max_waiting_per_guest"] == 2
         a = await join(c, "Spammer")
         await c.post("/api/add", json={"ref": await search_ref(c, a, "toxic")}, headers=a)
-        await c.post("/api/add", json={"ref": await search_ref(c, a, "wannabe")}, headers=a)
-        r = await c.post("/api/add", json={"ref": await search_ref(c, a, "africa")}, headers=a)
+        # the song that's on doesn't count: two may wait besides it, and a third may not
+        await wait_for(lambda: rig.party.engine.now_playing is not None, msg="the first song to start")
+        for q in ("wannabe", "africa"):
+            assert (await c.post("/api/add", json={"ref": await search_ref(c, a, q)}, headers=a)).json()["ok"]
+        r = await c.post("/api/add", json={"ref": await search_ref(c, a, "valerie")}, headers=a)
         assert r.json()["code"] == "limit"
         gid = a["X-Guest-Id"]
         await c.post("/api/host/guest", json={"action": "ban", "guest_id": gid}, headers=H)

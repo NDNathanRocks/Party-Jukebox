@@ -95,7 +95,7 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B68 | P3 | `pear.py` | A copy of the song in autoplay's own list could be taken for the one just added | Only the place right after the current song counts | fixed (checked with a stand-in Pear) |
 | B69 | P3 | docs | DECISIONS.md and PROTOCOL.md were behind the code | Updated | fixed |
 | B70 | P1 | `pear.py` | A guest's song that YouTube Music skips without a word blocked every guest song behind it, and Skip didn't help: the agent jumped back to an old copy and then reported "no response" | It picks the nearest copy, remembers what else came on, and takes the skipped copies out: two misses and the song is gone, in about 10 s | fixed |
-| B71 | P2 | `main.py`, `NowPlaying.tsx` | With the music paused at the PC, votes to skip started it again | Skipping waits, and the button says "Paused" | fixed |
+| B71 | P2 | `main.py`, `NowPlaying.tsx` | With the music paused at the PC, votes to skip started it again | Skipping waits, and the button says "Paused" (at first it didn't: phones aren't sent the field it looked at. Seen in the real app, now a browser test) | fixed |
 | B72 | P3 | `conductor.py` | Autoplay that started with nothing waiting kept a new song waiting until its end | It gives way whenever something of ours is added | fixed |
 | B73 | P3 | `engine.py` | After a short drop the song that was on could be listed as just played | Only filed when a new one came after it | fixed |
 | B74 | P3 | `pear.py` | A song handed twice to a slow Pear could play again later | The spare copy is taken out after every hand-off | fixed |
@@ -179,3 +179,4 @@ S01 still needs the owner: set a new `HOST_PIN` on Render.
 - Impeccable's PRODUCT.md answers were inferred from the repo, as asked.
 - With the party PC out of reach, the TV's clock and lyrics run on: in a real internet outage the music does too, and stopping the words mid-song would be wrong more often than right. If only Pear is gone, they stop.
 - Accepted (P3): YouTube's autoplay can fill in for 15 to 60 s while Pear is failing or very slow, or when several songs in a row can't be played, and for longer while the agent itself is stopped or the internet is out and the next song is one YouTube Music skips. Seen in most of 16 random three-hour parties, which break something every few minutes; the stretches traced (seeds 4, 12, 14, and one in 16) all had one of those causes.
+- Two server tests depended on timing and each failed once on a busy PC: the song limit (whether the first song had started yet) and the restart backup (sent, but not yet read by the agent the test then stops). Both now wait for the exact state they need, and check at least as much as before.

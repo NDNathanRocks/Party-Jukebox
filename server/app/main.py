@@ -273,7 +273,8 @@ class Party:
             g = e.guests.get(c.guest_id or "")
             st["me"] = ({"name": g.name, "muted": g.muted, "banned": g.banned,
                          "waiting": len(e.waiting_for(g.id))} if g else None)
-            st["player"] = {"online": self.conductor.ready, "host_paused": self.conductor.host_paused}
+            st["player"] = {"online": self.conductor.ready, "host_paused": self.conductor.host_paused,
+                            "paused": self.conductor.paused}
             return st
         st = e.public_state(host=c.role == "host")
         st["restoring"] = self.restoring
