@@ -372,4 +372,24 @@ test("songs from a playlist that can't be added are named, with the reason", asy
   await deb.locator(".strip", { hasText: two }).first().waitFor();
 });
 
+test("nothing flying in moves the page, and a vote without a connection isn't shown as counted", async () => {
+  const fay = await party.guest("Fay");
+  const widest = await fay.evaluate(async () => {
+    let w = 0;
+    document.querySelectorAll(".g-react-btn")[5].click(); // the last one, right at the edge
+    for (const t = performance.now(); performance.now() - t < 700; ) {
+      w = Math.max(w, document.documentElement.scrollWidth);
+      await new Promise(requestAnimationFrame);
+    }
+    return w - innerWidth;
+  });
+  assert.equal(widest, 0);
+  await fay.context().setOffline(true);
+  await fay.getByText("No connection.").waitFor({ timeout: 20000 });
+  await fay.locator(".key.up").first().click();
+  await fay.getByText("That didn't go through").waitFor();
+  assert.equal(await fay.locator(".key.up.on").count(), 0);
+  await fay.context().setOffline(false);
+});
+
 test("no page threw an error or was blocked by the security policy", () => assert.deepEqual(party.problems, []));

@@ -44,6 +44,7 @@ export function AddView({ st, connected, say, onErr, onAdded, kept }: Props) {
   useEffect(() => {
     const text = q.trim();
     kept.current = LINK_RE.test(text) ? "" : q;
+    usedLink = text.match(LINK_RE)?.[0] ?? usedLink;
     if (q !== shared) session.set("jukebox.shared", null);
     setFailed(null);
     if (!text) {
@@ -95,7 +96,7 @@ export function AddView({ st, connected, say, onErr, onAdded, kept }: Props) {
         const perm = await navigator.permissions?.query({ name: "clipboard-read" as PermissionName });
         if (perm?.state !== "granted") return;
         const link = (await navigator.clipboard.readText()).match(LINK_RE)?.[0];
-        if (alive && link && !link.includes(location.host)) setClip(link);
+        if (alive && link && link !== usedLink && !link.includes(location.host)) setClip(link);
       } catch {
         /* not available: the Paste button covers it */
       }
@@ -160,6 +161,7 @@ export function AddView({ st, connected, say, onErr, onAdded, kept }: Props) {
           value={q}
           maxLength={500}
           onChange={(e) => setQ(e.target.value)}
+          onFocus={(e) => e.target.select()} // the next search replaces the last one
           aria-label="Search songs, or paste a Spotify or YouTube link"
           autoComplete="off"
           autoCorrect="off"
@@ -191,7 +193,7 @@ export function AddView({ st, connected, say, onErr, onAdded, kept }: Props) {
         {busy && !res && <StripSkeletons n={4} />}
         {!q && !busy && (
           <>
-            <Ideas row={row} />
+            {left > 0 && <Ideas row={row} />}
             <AddHelp />
           </>
         )}
@@ -243,6 +245,9 @@ export function AddView({ st, connected, say, onErr, onAdded, kept }: Props) {
 }
 
 /** Songs to tap for someone who has nothing in mind yet: from the party's own playlist. */
+/** The last link looked up here: it isn't offered again from the clipboard. */
+let usedLink = "";
+
 function Ideas({ row }: { row: (t: TrackLite, i: number) => ReactNode }) {
   const [songs, setSongs] = useState<TrackLite[]>([]);
   useEffect(() => {
@@ -329,16 +334,16 @@ function Playlist({ pl, left, say, onErr, onDone }: { pl: { name: string; items:
       });
       const ok = r.results.filter((x) => x.ok);
       const choose = r.results.filter((x) => x.kind === "choose").length;
-      // every song that was picked is accounted for: the server stops at the limit and leaves the rest out
+      // every song that was picked is accounted for
       const bad = picked.flatMap((ref) => {
         const x = r.results.find((y) => y.ref === ref);
         if (x?.ok || x?.kind === "choose") return [];
-        return [{ title: pl.items.find((t) => t.ref === ref)?.title ?? "", code: x ? x.code : "limit", message: x?.message }];
+        return [{ title: pl.items.find((t) => t.ref === ref)?.title ?? "", code: x?.code, message: x?.message }];
       });
       const said = ok.length ? `Added ${plural(ok.length, "song")}. ` : "";
-      if (bad.length === 1 && bad[0].message && !ok.length) say(bad[0].message, "warn");
-      else if (bad.length) say(said + leftOut(bad), "warn");
-      else if (choose) say(`${said}${plural(choose, "song needs", "songs need")} a closer look: search by name.`, "warn");
+      const look = choose ? `${plural(choose, "song needs", "songs need")} a closer look: search by name. ` : "";
+      if (bad.length === 1 && bad[0].message && !ok.length && !look) say(bad[0].message, "warn");
+      else if (bad.length || look) say((said + look + (bad.length ? leftOut(bad) : "")).trim(), "warn");
       else say(said.trim());
       if (ok.length) onDone(ok[0].item_id);
     } catch (e) {

@@ -436,6 +436,8 @@ class Conductor:
                 action == "play_now" or np.started_at >= self.last_cmd_at)
             self.handed = None if started else track.video_id
             self.handed_track = track
+            if action == "queue_next" and not started:
+                self.forget_handed()  # taken out (by the host, say) while it was on its way
             self.last_error = ""
             self.fail_streak = 0
             self.notify()

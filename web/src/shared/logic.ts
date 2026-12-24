@@ -97,6 +97,8 @@ const WHY: Record<string, string> = {
   live: "a live stream",
   limit: "over your limit",
   queue_full: "the queue is full",
+  muted: "your requests are paused",
+  adds_paused: "requests are paused",
 };
 export function leftOut(songs: { title: string; code?: string }[]): string {
   return `Left out: ${songs.map((s) => `${s.title} (${WHY[s.code ?? ""] ?? "couldn't be added"})`).join(", ")}.`;

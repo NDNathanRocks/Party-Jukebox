@@ -131,6 +131,14 @@ class Resolver:
             self.cache.set(cache_key, res, ttl)
         return res
 
+    async def _spotify(self, method: str, *args, cache_key: Any) -> Any:
+        try:
+            return await self._run(getattr(self.spotify, method), *args, cache_key=cache_key)
+        except LookupError_:
+            raise
+        except Exception:
+            raise LookupError_("spotify_down", "Spotify isn't answering. Try again, or search by name.") from None
+
     async def _cat(self, method: str, *args, cache_key: Any = None) -> Any:
         if cache_key is None:
             return await self._ask(method, *args)
@@ -248,7 +256,7 @@ class Resolver:
         if not ref:
             return None
         if ref.kind == "spotify_short":
-            full = await self._run(self.spotify.expand_short_link, ref.id, cache_key=("short", ref.id))
+            full = await self._spotify("expand_short_link", ref.id, cache_key=("short", ref.id))
             ref = parse_url(full) if full else None
             if not ref:
                 raise LookupError_("bad_link", "Couldn't open that Spotify link. Try 'Copy link' again in Spotify.")
@@ -256,13 +264,13 @@ class Resolver:
 
     async def resolve_ref_link(self, ref: LinkRef) -> dict[str, Any]:
         if ref.kind == "spotify_track":
-            src = await self._run(self.spotify.get_track, ref.id, cache_key=("sp", ref.id))
+            src = await self._spotify("get_track", ref.id, cache_key=("sp", ref.id))
             if not src:
                 raise LookupError_("not_found", "Couldn't find that Spotify song. Is the link complete?")
             return await self._match_view(src)
         if ref.kind in ("spotify_playlist", "spotify_album"):
             kind = ref.kind.split("_")[1]
-            pl = await self._run(self.spotify.get_collection, kind, ref.id, cache_key=("spc", kind, ref.id))
+            pl = await self._spotify("get_collection", kind, ref.id, cache_key=("spc", kind, ref.id))
             if not pl or not pl.tracks:
                 raise LookupError_("not_found", "Couldn't read that playlist. It may be private.")
             for s in pl.tracks:

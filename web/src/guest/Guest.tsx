@@ -90,7 +90,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
       send({ type: "auth", guest_id: g.guest_id }); // same id, so the open socket stays: it has to be told
       refresh();
     } catch (e) {
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429) {
+      if (e instanceof ApiError && (e.code === "banned" || e.code === "bad_name")) {
         saveGuest(null);
         setMe(null);
       }
@@ -127,6 +127,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   useLanding(st);
 
   const vote = async (item: QueueItem, value: number) => {
+    if (live.struggling && !live.connected) return onErr(new ApiError(0, "network", "")); // not counted, so not shown as if it was
     const current = votes[item.id]?.value ?? item.my_vote ?? 0;
     const next = current === value ? 0 : value;
     setVotes((v) => ({ ...v, [item.id]: { value: next, at: Date.now() } }));
@@ -140,15 +141,25 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
 
   // The entrance plays once: left on, it would start over every time the row moves down the list.
   const settled = useCallback(() => setFresh(null), []);
-  const seenLanding = useRef(false);
+  const landing = useRef<string | null>(null);
   const added = (id?: string) => {
     setFresh(id ?? null);
     setTimeout(settled, 5000); // if it never came into view
     // The first time, show where it went. After that people are choosing songs: let them.
-    if (!wide && !seenLanding.current) go("queue");
-    seenLanding.current = true;
+    if (!wide && id && !session.get("jukebox.landed")) {
+      landing.current = id; // once it's there: the queue comes a moment after the answer
+      setTimeout(land, 400); // or it started right away, and never was in the queue
+    }
+    session.set("jukebox.landed", "1");
   };
+  const land = () => {
+    if (landing.current) go("queue");
+  };
+  useEffect(() => {
+    if (landing.current && st?.queue.some((q) => q.id === landing.current)) land();
+  }, [st]); // eslint-disable-line react/exhaustive-deps
   const go = (t: Tab) => {
+    landing.current = null; // they're going somewhere themselves
     if (t === tab) return window.scrollTo({ top: 0, behavior: "smooth" });
     setTab(t);
     window.scrollTo({ top: 0 });
@@ -160,7 +171,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   const side: Tab = tab === "queue" ? "add" : tab;
   const shown = wide ? side : tab;
   const Side = wide ? "aside" : "div"; // beside the queue it's a landmark of its own; on a phone the queue is in it
-  const queue = <QueueView st={st} votes={votes} fresh={fresh} onSettled={settled} onVote={vote} onAdd={() => go("add")} />;
+  const queue = <QueueView st={st} offset={live.offset} votes={votes} fresh={fresh} onSettled={settled} onVote={vote} onAdd={() => go("add")} />;
   const views: Record<Tab, ReactNode> = {
     queue,
     add: <AddView st={st} connected={live.connected} say={say} onErr={onErr} onAdded={added} kept={kept} />,
@@ -239,6 +250,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
  * miss their own pick. Nothing fires for what was already up next or playing when the page opened. */
 function useMySongAlerts(st: PartyState | null, offset: number, say: Say) {
   const last = useRef<{ next: string | null; now: string | null } | null>(null);
+  const told = useRef("");
   useEffect(() => {
     if (!st) return;
     const next = st.queue.find((q) => q.locked && q.mine) ?? null;
@@ -256,7 +268,10 @@ function useMySongAlerts(st: PartyState | null, offset: number, say: Say) {
       }
     };
     if (np && cur.now !== prev.now && estPosition(np, offset) < 20) buzz("Your song is on now", np);
-    else if (next && cur.next !== prev.next) buzz(`Your song is up next: "${next.title}"`);
+    else if (next && cur.next !== prev.next && told.current !== next.id) {
+      told.current = next.id; // once: a hand-over that has to be tried again isn't news
+      buzz(`Your song is up next: "${next.title}"`);
+    }
   }, [st, offset, say]);
 }
 
@@ -323,13 +338,11 @@ function Banners({ st, connected, struggling, retry, annGone, hideAnn }: Banners
   return (
     <div className="g-banners">
       {!connected && (
-        <div className="g-banner warn">
+        <div className="g-banner warn offline">
           <span>{struggling ? "No connection. This is the queue as we last saw it." : "Reconnecting…"}</span>
-          {struggling && (
-            <button className="g-link" onClick={retry}>
-              Try now
-            </button>
-          )}
+          <button className="g-link" onClick={retry}>
+            Try now
+          </button>
         </div>
       )}
       {items.map((b) => (

@@ -7,6 +7,8 @@ import { Art, Record, StripSkeletons } from "../shared/ui";
 
 interface Props {
   st: PartyState | null;
+  /** the server's clock against this phone's */
+  offset: number;
   votes: Votes;
   /** the song this guest just added: it drops into the rack */
   fresh: string | null;
@@ -16,7 +18,7 @@ interface Props {
   onAdd: () => void;
 }
 
-export function QueueView({ st, votes, fresh, onSettled, onVote, onAdd }: Props) {
+export function QueueView({ st, offset, votes, fresh, onSettled, onVote, onAdd }: Props) {
   const list = useRef<HTMLOListElement>(null);
   const tapped = useRef("");
   // Rows still sliding past each other don't take votes, except the one being tapped: the tap was meant for
@@ -44,7 +46,7 @@ export function QueueView({ st, votes, fresh, onSettled, onVote, onAdd }: Props)
             Add a song
           </button>
         </div>
-        <RecentList recent={st.recent} />
+        <RecentList recent={st.recent} offset={offset} />
       </>
     );
   const mins = Math.round(st.queue.reduce((s, q) => s + (q.duration || 0), 0) / 60);
@@ -62,7 +64,7 @@ export function QueueView({ st, votes, fresh, onSettled, onVote, onAdd }: Props)
           <QueueStrip key={q.id} q={q} pos={i + 1} my={votes[q.id]?.value ?? q.my_vote ?? 0} fresh={q.id === fresh} canDown={st.rules.allow_downvotes} note={whyHere(st.queue, i)} onVote={vote} />
         ))}
       </ol>
-      <RecentList recent={st.recent} />
+      <RecentList recent={st.recent} offset={offset} />
     </>
   );
 }
@@ -115,10 +117,10 @@ function QueueStrip({ q, pos, my, fresh, canDown, note, onVote }: { q: QueueItem
 }
 
 /** The last few songs, newest first: answers "what was that song?" and explains "played recently". */
-function RecentList({ recent }: { recent?: RecentSong[] }) {
+function RecentList({ recent, offset }: { recent?: RecentSong[]; offset: number }) {
   if (!recent?.length) return null;
   const ago = (t: number) => {
-    const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+    const m = Math.max(0, Math.round((Date.now() / 1000 + offset - t) / 60));
     return m < 1 ? "just now" : `${m} min ago`;
   };
   return (

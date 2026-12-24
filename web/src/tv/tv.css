@@ -257,7 +257,7 @@
 .tv-qr-text span {
   display: block;
   margin-top: 0.8vh;
-  font-size: 2vh;
+  font-size: 2.4vh;
   line-height: 1.25;
   color: var(--frost);
   overflow-wrap: anywhere;
@@ -280,7 +280,7 @@
 }
 .tv-next h2 small {
   float: right;
-  font: 600 2.2vh/3.3vh var(--sans);
+  font: 600 2.5vh/3.3vh var(--sans);
   color: var(--sage);
 }
 .tv-next h2 {
@@ -293,7 +293,7 @@
 .tv .strip {
   min-height: 8.6vh;
   gap: 1.3vh;
-  padding: 1.1vh 1.6vh 1.1vh 1.2vh;
+  padding: 0.8vh 1.6vh 0.8vh 1.2vh;
   box-shadow: 0 0.4vh 1.2vh var(--dark);
 }
 .tv .strip::after {
@@ -314,8 +314,8 @@
   text-overflow: ellipsis;
 }
 .tv .strip-sub {
-  padding-top: 0.4vh;
-  font-size: 2.3vh;
+  padding-top: 0.3vh;
+  font-size: 2.4vh;
 }
 .tv-score {
   flex: none;
@@ -360,8 +360,7 @@
   min-width: 0;
 }
 .tv-np-title {
-  padding-bottom: 0.4vh;
-  font: 400 5vh/1.08 var(--serif);
+  font: 400 5vh/1.24 var(--serif);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -381,22 +380,22 @@
   border-radius: 0.4vh;
   background: var(--gold);
   color: var(--ink);
-  font-size: 2.2vh;
+  font-size: 2.5vh;
 }
 .tv-np-skip {
   padding: 0.1vh 1.2vh;
   border-radius: 0.4vh;
   background: var(--red);
   color: #fff;
-  font-size: 2.2vh;
+  font-size: 2.5vh;
   font-weight: 700;
 }
 .tv-np-progress {
   display: flex;
   align-items: center;
   gap: 1vw;
-  margin-top: 1.8vh;
-  font-size: 2vh;
+  margin-top: 1.6vh;
+  font-size: 2.5vh;
   color: var(--frost);
   font-variant-numeric: tabular-nums;
 }
@@ -579,7 +578,7 @@
   left: 50%;
   bottom: 1.6vh;
   transform: translateX(-50%);
-  font-size: 2.2vh;
+  font-size: 2.6vh;
   font-weight: 700;
   padding: 0.6vh 1.8vh;
   border-radius: 0.4vh;
@@ -592,7 +591,7 @@
   z-index: 50;
   display: grid;
   place-items: center;
-  background: rgba(11, 31, 23, 0.94);
+  background: var(--pine);
   animation: fade 0.6s;
 }
 @keyframes fade {
@@ -665,7 +664,7 @@
   align-items: center;
   justify-content: center;
   gap: 1vw;
-  padding: 8vh 6vw 4vh;
+  padding: 8vh 14vw 4vh 4vw; /* the room's reactions rise on the right */
 }
 .tv-spot-back {
   position: absolute;
@@ -713,8 +712,8 @@
   color: var(--print);
 }
 .tv-spot-strip h2 {
-  margin: 2vh 0 1vh;
-  font: 400 8vh/1.03 var(--serif);
+  margin: 1.2vh 0 0.2vh;
+  font: 400 8vh/1.22 var(--serif); /* room for g, y and p: the box cuts off what hangs out */
   text-wrap: balance;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -764,13 +763,13 @@
 }
 .tv-floater-emoji {
   position: relative;
-  font-size: 7vh;
+  font-size: 6vh;
   line-height: 1;
   transition: scale 260ms var(--ease);
 }
 .tv-floater-emoji b {
   position: absolute;
-  right: -1.2vh;
+  right: -0.4vh;
   top: -0.8vh;
   padding: 0 0.7vh;
   font: 800 2.4vh/1.35 var(--sans);
@@ -784,7 +783,24 @@
     transform: scale(1.5);
   }
 }
-/* three people or more: the room agrees, and it shows */
+/* three people or more: the room agrees, and it shows: a glow, and the string lights swell with it */
+.tv.cheer .garland .glows {
+  animation: cheer 700ms ease-in-out infinite alternate;
+}
+.tv.cheer .garland .glows.g1 {
+  animation-delay: -230ms;
+}
+.tv.cheer .garland .glows.g2 {
+  animation-delay: -460ms;
+}
+@keyframes cheer {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .tv-floater.room::before {
   content: "";
   position: absolute;
@@ -801,11 +817,7 @@
   padding: 0.2vh 1vh;
   border-radius: 0.4vh;
   max-width: 100%;
-  display: flex;
-  gap: 0.5vh;
   white-space: nowrap;
-}
-.tv-floater-by span {
   overflow: hidden;
   text-overflow: ellipsis;
 }

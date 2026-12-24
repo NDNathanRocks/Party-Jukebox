@@ -336,7 +336,9 @@ class PearPlayer:
             items = q.get("items") or []
             ids, sel = queue_video_ids(q)
             spots = [i for i, v in enumerate(ids) if v == video_id and (i > sel or not ahead_only)]
-            if spots or time.time() >= end:
+            # An insert lands right after the current song. A copy further down is another one (autoplay's own list
+            # may hold it), so that doesn't count until the time is up.
+            if sel + 1 in spots or time.time() >= end:
                 break
             await asyncio.sleep(0.5)  # each read is the whole queue: don't hammer Pear while it's inserting
         if not spots:

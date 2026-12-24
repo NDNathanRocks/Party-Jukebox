@@ -191,13 +191,23 @@ export default function Tv() {
     return () => clearInterval(t);
   }, [sendStatus]);
   const playerDown = st && !st.player.player;
+  // Out of touch with the party PC the clock runs on, because the music does too. Past the end of the song nobody
+  // knows what's playing, so the record stops.
+  const [ranOut, setRanOut] = useState(false);
+  useEffect(() => {
+    setRanOut(false);
+    const left = np?.duration && !(live.connected && st?.player.online) ? np.duration - rawPos() : 0;
+    if (!left) return;
+    const t = setTimeout(() => setRanOut(true), Math.max(0, left * 1000));
+    return () => clearTimeout(t);
+  }, [np?.video_id, np?.duration, live.connected, st?.player.online, rawPos]);
 
   const enterFullscreen = () => {
     document.documentElement.requestFullscreen?.().catch(() => {});
   };
 
   return (
-    <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}${st?.announcement ? " announcing" : ""}${np && !playing ? " paused" : ""}`} onDoubleClick={enterFullscreen}>
+    <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}${st?.announcement ? " announcing" : ""}${np && !playing ? " paused" : ""}${floaters.some((f) => f.who.length > 2) ? " cheer" : ""}`} onDoubleClick={enterFullscreen}>
       {/* background: ambient art, then the synced music video on top */}
       <Ambient src={np?.thumbnail} />
       <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getVideoPos} playing={playing} enabled={showVideo} onShowing={setVideoOn}
@@ -236,7 +246,7 @@ export default function Tv() {
             {upNext.length > 0 && <UpNext items={upNext} total={st?.queue.length ?? 0} />}
           </aside>
 
-          {st && <NowPlayingBar np={np} getPos={getPos} playing={playing} />}
+          {st && <NowPlayingBar np={np} getPos={getPos} playing={playing && !ranOut} />}
         </>
       )}
 
@@ -353,10 +363,9 @@ function Score({ n }: { n: number }) {
 function Floater({ f, spot }: { f: Burst; spot: boolean }) {
   const [beside] = useState(spot); // it stays in the lane it took off in
   const [wait] = useState(() => Math.max(0, f.start - Date.now()));
-  const [first, ...others] = f.who;
   return (
     <div className={`tv-floater${f.who.length > 2 ? " room" : ""}${beside ? " beside" : ""}`} style={{ left: `calc(var(--lane) + ${f.col * 6.4}vw)`, animationDelay: `${wait}ms` }}>
-      <span className="tv-floater-emoji" style={{ scale: String(1 + Math.min(f.n - 1, 5) * 0.07) }}>
+      <span className="tv-floater-emoji" style={{ scale: String(1 + Math.min(f.n - 1, 4) * 0.05) }}>
         {f.emoji}
         {f.n > 1 && (
           <b key={f.n}>
@@ -365,12 +374,7 @@ function Floater({ f, spot }: { f: Burst; spot: boolean }) {
           </b>
         )}
       </span>
-      {first && others.length < 2 && (
-        <span className="tv-floater-by">
-          <span>{first}</span>
-          {others.length === 1 && " +1"}
-        </span>
-      )}
+      {f.who.length === 1 && <span className="tv-floater-by">{f.who[0]}</span>}
     </div>
   );
 }

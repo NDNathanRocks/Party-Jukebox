@@ -84,6 +84,16 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B57 | P3 | `VideoLayer.tsx` | After a long pause the TV could give up on a video that never had its chance | Pauses don't count | fixed |
 | B58 | P3 | `hub.py` | With a full house every vote could cost Render's small CPU most of its time | Updates are spaced by what they cost, so at most a fifth goes to them | fixed |
 | B59 | P3 | server | A tree badge that no page ever showed; a host seek action with no button | Removed, and from DECISIONS.md | fixed |
+| B60 | P2 | `main.py`, `engine.py` | A backup days old was restored whole into an empty server, so songs from a trial evening could start the party | From a backup over 12 hours old only rules, bans and the party playlist are taken | fixed |
+| B61 | P3 | `engine.py` | With few people adding, a guest could get a third song in five ahead of a better voted one | The votes exception applies there too | fixed |
+| B62 | P3 | `resolver.py` | Spotify not answering gave a bare error 500 | Said in words | fixed |
+| B63 | P3 | `conductor.py` | A song banned or taken out while it was being handed over still started | Checked again when the player answers | fixed |
+| B64 | P3 | `main.py`, `Add.tsx` | Wrong or missing reasons for some playlist songs | Every song sent gets an answer, and all kinds are mentioned | fixed |
+| B65 | P3 | `Guest.tsx` | "Your song is up next" could buzz again for the same song; any refusal while rejoining could cost a guest their name and songs | Told once; only a ban or a bad name sends them back | fixed |
+| B66 | P3 | `Queue.tsx` | "Just played, 5 min ago" went by the phone's own clock | The server's clock | fixed |
+| B67 | P3 | `engine.py` | A party playlist song without a listed length was never followed in time | The player's length is used | fixed |
+| B68 | P3 | `pear.py` | A copy of the song in autoplay's own list could be taken for the one just added | Only the place right after the current song counts | fixed (checked with a stand-in Pear) |
+| B69 | P3 | docs | DECISIONS.md and PROTOCOL.md were behind the code | Updated | fixed |
 | S12 | P2 | `main.py` | Changing the host PIN signed nobody out for up to 3 days | The PIN is part of the login's signature | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |
@@ -131,6 +141,10 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | U33 | P2 | `Add.tsx` | Playlist songs that couldn't be added weren't all mentioned, and weren't marked in the list | Marked beforehand; each one left out is named with its reason | fixed |
 | U34 | P3 | guest | Every add left the search; a message covered the button it was about; long titles crowded the header | After the first add you stay; the message sits above the button; long titles are smaller | fixed |
 | U35 | P3 | TV, host | No hint of more than five songs; Announcement below the fold | "7 songs waiting"; Announcement comes first | fixed |
+| U36 | P2 | guest | The bottom bar jumped 35 px when a song or the tree reaction flew in: the page got wider for a moment | Nothing flying in widens the page | fixed |
+| U37 | P2 | TV | Reactions covered the queue, the QR code and each other; "Priya +1" read as one | Smaller, spaced, inside their own lane; a name only when it's one person; the string lights swell when three or more join in | fixed |
+| U38 | P3 | TV | Letters like g cut off on the song card; old screen showing through the backup code; small secondary text; the record span on past the end of a song with the party PC away | Taller lines, opaque, larger text, the record stops | fixed |
+| U39 | P3 | guest | "The queue is empty" flashed on the first add; an offline vote looked counted; the notice moved the list twice; suggestions shown at the limit; lights over the title in landscape | Waits for the song; refused at once; one size; hidden; hidden | fixed |
 
 S01 still needs the owner: set a new `HOST_PIN` on Render.
 
@@ -147,7 +161,7 @@ S01 still needs the owner: set a new `HOST_PIN` on Render.
 - The `insecure-defaults` plugin needs a workflow runner this session doesn't have, so its checklist is applied by hand.
 - The simulation used to give each fake guest its own IP address, which hid B02. All of them now share one.
 - `HOST_PIN` and `AGENT_TOKEN` have no built-in values any more. Unset means nobody can sign in, not everybody.
-- A backup is merged into a restarted server if it is under 12 hours old; older ones are only used when the server is empty, as before.
+- A backup is merged into a restarted server if it is under 12 hours old; from an older one only the rules, bans and party playlist are taken (B60).
 - Accepted: `/tv` has no login, so anyone with the link can open it. It shows only what guests already see.
 - `supply-chain-risk-auditor` (web, server, agent): no advisories. Accepted: `qrcode` has had no release in two years (small, no advisories, 43 million downloads a week); `ytmusicapi`'s own CI scored low (pinned version; no alternative).
 - `differential-review` by hand: no P0-P2. Accepted: a banned guest can come back under a new name, because there are no accounts. The host can pause requests.

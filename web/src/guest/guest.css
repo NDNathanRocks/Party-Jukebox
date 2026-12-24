@@ -2,6 +2,7 @@
 .g-app {
   min-height: 100dvh;
   padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  overflow-x: clip; /* a row flying in from the side must not widen the page: phones then move the bottom bar */
 }
 
 /* ---------- the stage: what's on now ---------- */
@@ -214,6 +215,9 @@
 .g-banner.warn {
   background: var(--red-soft);
   color: var(--blush);
+}
+.g-banner.offline {
+  min-height: 66px; /* the same size for both messages, so the buttons below move only once */
 }
 .g-main {
   max-width: 680px;
@@ -890,6 +894,9 @@
 
 /* a phone on its side: the header scrolls away and the tabs go flat, so the songs get the room */
 @media (max-height: 480px) and (orientation: landscape) and (max-width: 899px) {
+  .g-stage .garland {
+    display: none; /* it would hang over the title */
+  }
   .g-stage {
     position: relative;
     display: grid;

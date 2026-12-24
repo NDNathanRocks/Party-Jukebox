@@ -70,7 +70,7 @@ These are the calls made while building overnight (Dec 13), each with the reason
 - Secrets live only in Render env vars and in git-ignored `.env.local` / `agent/agent.env`. **The GitHub repo is public**, so that matters, and it was checked before pushing.
 - **Host:** the PIN (`HOST_PIN`) is case-insensitive and gets a signed token that lasts 3 days. PIN attempts are rate-limited per address, and wrong ones are capped across all addresses together.
 - **Agent:** a 256-bit bearer token over `wss://`. Pear's API is only called on `localhost`.
-- **Rate limits** per guest and per IP: adds 8 a minute, searches 40, resolves 20, votes 90, joins 6 per IP. On top of that, a 300-song queue cap and input length limits on every field.
+- **Rate limits** per guest and per IP: adds 8 a minute, searches 40, resolves 20, votes 90. Limits per address are far higher, since a whole house shares one. On top of that, a 300-song queue cap and input length limits on every field.
 - Guests can only act through server-resolved song refs; the client can't inject arbitrary titles. Guest ids are secret and never shown to other guests.
 
 ## Things I left out, and why
@@ -154,7 +154,8 @@ and every skip pressed Pear's own "next", which just moved autoplay along.
 
 - **The backup is merged, not only restored.** Phones rejoin a restarted server before the party PC does, which used
   to make the server look "not empty" and drop the backup. The first agent to connect after a start now has its
-  backup merged in (if under 12 hours old), and phones ask for their old guest id back.
+  backup merged in, and phones ask for their old guest id back. A backup over 12 hours old is from another evening: only
+  the rules, bans and the party playlist come back from it, not its songs, votes or announcement.
 - **Limits per address are sized for a house.** Everyone at a party shares one public address, so limits per address
   are generous and the tight ones are per guest.
 - **No built-in PIN or token.** A missing setting locks people out instead of letting everyone in.

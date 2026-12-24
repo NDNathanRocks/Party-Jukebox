@@ -11,7 +11,7 @@ The agent connects to `wss://<server>/ws/agent` with `Authorization: Bearer <AGE
 | `empty` | | Pear is up but has no song loaded: it was just started. The server plays the song that was on again |
 | `track` | `video_id`, `title`, `artist`, `duration`, `album`, `thumbnail`, `position`, `is_playing` | a new song started (or re-announced after a reconnect) |
 | `volume` | `volume` (0-100) | after connecting, and when it changes |
-| `position` | `position`, `is_playing`, `seeked?` | about once a second, and on play/pause/seek |
+| `position` | `position`, `is_playing`, `seeked?` | on play, pause and seek (the mock player: every second too) |
 | `ack` | `id`, `ok`, `error?` | reply to `cmd` |
 | `rpc_result` | `id`, `result` or `error` | reply to `rpc` |
 | `pong` | `t` | reply to `ping` |
@@ -33,4 +33,4 @@ Only one agent is connected at a time. A newer one replaces the older, whose soc
 Guests and the host say who they are in their first message, within 5 seconds: `{"type": "auth", "guest_id": …}` or
 `{"type": "auth", "token": …}`. The TV needs nothing. (`?guest_id=` and `?token=` still work for tools, and are kept out of the logs.) A host with a bad login is closed with code 4401 and has to sign in again; one that was too slow to say who it is gets 4408 and just tries again.
 
-The server pushes `state` (tailored per role), `event` (`added`, `now_playing`, `skipped`), `pos` (TV and host only) and `media` (TV and host only: lyrics and video for the current song). Clients send `ping` with `t` every 15 seconds and get back `pong` with `server_time`, which is used for clock sync.
+The server pushes `state` (tailored per role), `event` (`added`, `now_playing`, `skipped`, `unavailable`), `pos` (TV and host only), `media` (TV and host only: lyrics and video for the current song), `reaction` (TV only: `emoji`, `by`) and `resync` (TV only: line the video up again). Clients send `ping` with `t` every 15 seconds and get back `pong` with `server_time`, which is used for clock sync.

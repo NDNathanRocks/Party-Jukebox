@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import random
 import time
 
@@ -443,3 +444,143 @@ async def test_a_command_ends_when_a_new_agent_connection_takes_over():
     await link.attach(Line(), {"player_connected": True})
     with pytest.raises(ConnectionError):
         await asyncio.wait_for(cmd, 1)
+
+
+# ------------------------------------------------------- another evening
+def test_a_backup_from_another_evening_brings_only_what_the_host_set_up():
+    e = PartyEngine(clock=Clock())
+    ana, troll = e.join("Ana").id, e.join("Troll").id
+    for i in range(3):
+        e.add(ana, T(i))
+        e.clock.tick()
+    e.track_started(e.take_next()[0])
+    e.announce("Test test")
+    e.set_banned(troll, True)
+    e.filler.name, e.filler.tracks = "Party", [T(9)]
+    e.rules.max_waiting_per_guest = 3
+    new = PartyEngine(clock=e.clock)
+    new.recover(e.snapshot(), same_party=False)
+    st = new.public_state()
+    assert not st["queue"] and not st["now_playing"] and not st["recent"] and not st["announcement"]
+    assert new.rules.max_waiting_per_guest == 3 and new.filler.tracks and new.guests[troll].banned
+    assert ana not in new.guests
+
+
+async def test_songs_from_a_trial_evening_dont_start_the_party(tmp_path):
+    r = Rig(tmp_path)
+    await r.start_server()
+    await r.start_agent()
+    try:
+        async with httpx.AsyncClient(base_url=r.url) as c:
+            a = await join(c, "Tester")
+            for q in ("toxic", "africa"):
+                await c.post("/api/add", json={"ref": await search_ref(c, a, q)}, headers=a)
+        file = r.tmp / "agent-state" / "snapshot.json"
+        await wait_for(lambda: file.exists() and "Africa" in file.read_text(encoding="utf-8"), msg="backed up")
+        await asyncio.sleep(0.5)
+        await r.stop_agent()
+        await wait_for(lambda: not r.party.link.connected, msg="agent gone")
+        await r.stop_server()
+        snap = json.loads(file.read_text(encoding="utf-8"))
+        snap["taken_at"] -= 2 * 86400
+        file.write_text(json.dumps(snap), encoding="utf-8")
+        r.player.cur, r.player.playing, r.player.queue = None, False, []
+        await r.start_server()
+        await r.start_agent()
+        await wait_for(lambda: r.party.conductor.ready, msg="back")
+        await asyncio.sleep(2)
+        assert not r.party.engine.queue and not r.party.engine.now_playing and r.player.cur is None
+    finally:
+        await r.stop_agent()
+        await asyncio.sleep(0.2)
+        await r.stop_server()
+
+
+# ------------------------------------------------------------- fairness
+def test_votes_beat_a_third_song_when_only_the_last_one_is_within_the_limit():
+    e = PartyEngine(clock=Clock())
+    g = {n: e.join(n).id for n in ("A", "B", "C", "V")}
+    for i, who in enumerate("BCBA"):
+        e.clock.tick()
+        e.add(g[who], T(i))
+        e.track_started(e.take_next()[0])
+    e.clock.tick()
+    a, b = e.add(g["A"], T(10)), e.add(g["B"], T(11))
+    for v in ("V", "C"):
+        e.vote(g[v], a.id, 1)
+    assert [q.id for q in e.ordered_queue()] == [a.id, b.id]
+
+
+# ------------------------------------------------------------- playlists
+async def test_spotify_not_answering_is_said_in_words(rig):
+    def down(*a):
+        raise httpx.ConnectTimeout("no answer")
+
+    sp = rig.party.resolver.spotify
+    sp.get_track = sp.get_collection = down
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a, h = await join(c, "Ana"), await host_headers(c)
+        for url, body, who in (("/api/resolve", {"text": "https://open.spotify.com/track/" + "a" * 22}, a),
+                               ("/api/host/filler", {"url": "https://open.spotify.com/playlist/" + "b" * 22}, h)):
+            r = await c.post(url, json=body, headers=who)
+            assert 400 <= r.status_code < 500 and "Spotify isn't answering" in r.text
+
+
+async def test_every_song_sent_gets_an_answer(rig):
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        refs = [f"yt:{t.video_id}" for t in TRACKS[:8]]
+        got = (await c.post("/api/add_many", json={"refs": refs}, headers=a)).json()["results"]
+        assert [x["ref"] for x in got] == refs
+        assert {x["code"] for x in got if not x.get("ok")} == {"limit"}
+        rig.party.engine.guests[a["X-Guest-Id"]].muted = True
+        got = (await c.post("/api/add_many", json={"refs": refs[6:]}, headers=a)).json()["results"]
+        assert [x["code"] for x in got] == ["muted", "muted"]
+
+
+def test_the_player_says_how_long_a_playlist_song_is():
+    e = PartyEngine(clock=Clock())
+    e.filler.tracks = [Track("nodur000001", "No length", "X", 0)]
+    e.take_next()
+    e.track_started(Track("nodur000001", "No length", "X", 200))
+    assert e.now_playing.source == "filler" and e.now_playing.track.duration == 200
+
+
+# ------------------------------------------------- banned on the way in
+async def test_a_song_banned_while_it_is_handed_over_does_not_play(rig):
+    E, p = rig.party.engine, rig.player
+    real = p.queue_next
+
+    async def slow(*a, **k):
+        await real(*a, **k)
+        await asyncio.sleep(1.5)
+
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        good, troll, h = await join(c, "Good"), await join(c, "Troll"), await host_headers(c)
+        await c.post("/api/add", json={"ref": await search_ref(c, good, "africa")}, headers=good)
+        await wait_for(lambda: E.now_playing and E.now_playing.is_playing, msg="playing")
+        p.queue_next = slow
+        await c.post("/api/add", json={"ref": await search_ref(c, troll, "toxic")}, headers=troll)
+        await c.post("/api/add", json={"ref": await search_ref(c, good, "wannabe")}, headers=good)
+        await p.seek(p.cur["duration"] - 9)
+        await wait_for(lambda: E.locked_next, msg="on its way")
+        await c.post("/api/host/guest", json={"guest_id": troll["X-Guest-Id"], "action": "ban"}, headers=h)
+        seen = set()
+        end = time.time() + 14
+        while time.time() < end and "Wannabe" not in seen:
+            seen.add(p.cur["title"])
+            await asyncio.sleep(0.05)
+        assert "Wannabe" in seen and "Toxic" not in seen
+
+
+async def test_pears_own_copy_further_down_isnt_taken_for_the_one_just_added():
+    fake = FakePear(["cur", "r1", "r2", "new", "r3"], sel=0)
+    p = pear(fake)
+
+    async def insert():
+        await asyncio.sleep(0.7)  # Pear takes a moment
+        fake.ids.insert(1, "new")
+
+    late = asyncio.create_task(insert())
+    assert await p._check_inserted("new", wait=3) == 1
+    await late

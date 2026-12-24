@@ -353,6 +353,8 @@ class PartyEngine:
             pick = next((q for q in fair if q.guest_id != prev), None)
             if pick and fair[0].score > max(pick.score, votes):
                 pick = fair[0]
+            if not pick and fair and fair[0].score > votes:
+                pick = fair[0]  # only the last one's own songs are left within the limit: votes may win here too
             pick = pick or next((q for q in rest if q.guest_id != prev), rest[0])
             out.append(pick)
             rest.remove(pick)
@@ -510,6 +512,7 @@ class PartyEngine:
         elif self.locked_filler and self.locked_filler.video_id == track.video_id:
             np = NowPlaying(track=self.locked_filler, source="filler", started_at=now, position_at=now)
             self.locked_filler = None
+            np.track.duration = np.track.duration or track.duration
         else:
             # Something we didn't pick (host used the player directly, or autoplay).
             queued = next((q for q in self.queue.values() if q.track.video_id == track.video_id), None)
@@ -740,10 +743,15 @@ class PartyEngine:
         self._ordered, self._views = (-1, []), {}
         self.version = int(snap.get("version", 0)) + 1
 
-    def recover(self, snap: dict[str, Any]) -> None:
-        """Take over a backup after a restart, keeping what phones and the host already did since."""
+    def recover(self, snap: dict[str, Any], same_party: bool = True) -> None:
+        """Take over a backup after a restart, keeping what phones and the host already did since.
+        ``same_party`` False: it's from another evening, so only what the host set up is wanted."""
         old = PartyEngine(clock=self.clock)
         old.restore(snap)  # on the side: a broken backup must not leave us half restored
+        if not same_party:
+            old.queue, old.now_playing, old.history = {}, None, []
+            old.announcement, old.host_paused, old.show_fallback = "", False, False
+            old.guests = {k: g for k, g in old.guests.items() if g.banned or g.muted}
         for g in self.guests.values():
             was = old.guests.get(g.id)
             if was:

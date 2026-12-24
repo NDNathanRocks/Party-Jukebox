@@ -57,6 +57,14 @@ class Rig:
         raise RuntimeError("server did not start")
 
     async def stop_server(self):
+        # uvicorn trips over a socket that is just saying goodbye (the agent's, stopped a moment ago): let it finish
+        def closing(c):
+            return getattr(getattr(getattr(c, "conn", None), "state", None), "name", "") == "CLOSING"
+
+        for _ in range(100):
+            if not any(closing(c) for c in self.server.server_state.connections):
+                break
+            await asyncio.sleep(0.02)
         self.server.should_exit = True
         await self.server_task
 

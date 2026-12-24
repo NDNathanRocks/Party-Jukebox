@@ -474,7 +474,11 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
 
         # Match them side by side (each takes a second or two), then add in the order they were picked.
         found = await asyncio.gather(*(look_up(ref) for ref in body.refs), return_exceptions=True)
+        stop = None
         for ref, res in zip(body.refs, found, strict=True):
+            if stop:
+                results.append({"ref": ref, "ok": False, "code": stop.code, "message": stop.message})
+                continue
             try:
                 if isinstance(res, BaseException):
                     raise res
@@ -483,7 +487,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             except RuleError as e:
                 results.append({"ref": ref, "ok": False, "code": e.code, "message": e.message})
                 if e.code in ("limit", "muted", "adds_paused", "banned"):
-                    break
+                    stop = e  # the same goes for the rest
             except LookupError_ as e:
                 results.append({"ref": ref, "ok": False, "code": e.code, "message": e.message})
             except Exception:  # noqa: BLE001 - one bad lookup must not hide what was added
@@ -769,9 +773,9 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         # After a restart, phones are often back before the agent: that isn't a new party. Take the backup
         # over and keep what they did meanwhile.
         empty = not E.guests and not E.queue
-        if snap and (empty or (not party.had_agent and _backup_age(snap) < BACKUP_FRESH)):
+        if snap and (empty or not party.had_agent):
             try:
-                E.recover(snap)
+                E.recover(snap, same_party=_backup_age(snap) < BACKUP_FRESH)
                 party.conductor.match_filler()
                 log.info("restored party from agent snapshot (%d guests, %d queued)", len(E.guests), len(E.queue))
             except Exception:  # noqa: BLE001
