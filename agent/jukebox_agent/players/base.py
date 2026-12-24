@@ -21,6 +21,7 @@ class Player(Protocol):
     name: str
     connected: bool
     vol: int | None  # 0-100, once known
+    standby: bool  # another agent is in charge: leave the queue alone
 
     async def run(self, emit: Emit) -> None:
         """Connect, keep reconnecting forever, and emit normalised events."""

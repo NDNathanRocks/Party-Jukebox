@@ -33,7 +33,12 @@ const EXPIRED = "You've been signed out. Enter the PIN to get back in.";
 type Tab = "music" | "tv" | "party";
 
 function Panel({ token, out }: { token: string; out: (why?: string) => void }) {
-  const live = useLive({ role: "host", token, onRefused: () => out(EXPIRED) });
+  const live = useLive({
+    role: "host",
+    token,
+    onRefused: () => out(EXPIRED),
+    onEvent: (e) => e.kind === "unavailable" && setMsg({ text: `"${e.title}" can't be played here, so it was taken out`, bad: true }),
+  });
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   const [tab, setTab] = useState<Tab>("music");
   const wide = useMedia("(min-width: 1000px)");
@@ -253,6 +258,8 @@ function Transport({ st, offset, call }: P & { offset: number }) {
   const known = st.player.volume ?? null;
   const vol = drag ?? known ?? 70;
   const paused = !np?.is_playing || !!st.player.host_paused;
+  const away = !st.player.agent || !st.player.player;
+  const pos = np ? Math.min(estPosition(np, offset), np.duration) : 0;
   const setVolume = async () => {
     if (drag === null) return;
     await call("/api/host/player", { action: "volume", value: drag });
@@ -266,22 +273,25 @@ function Transport({ st, offset, call }: P & { offset: number }) {
           <div>
             <b>{np.title}</b>
             <span className="h-dim">
-              {np.artist}, {np.source === "guest" ? `${np.added_by}'s pick` : np.source === "filler" ? "party playlist" : "played on the PC"}
+              {np.artist} · {np.source === "guest" ? `${np.added_by}'s pick` : np.source === "filler" ? "party playlist" : "played on the PC"}
             </span>
             <span className="h-dim">
-              {fmtTime(Math.min(estPosition(np, offset), np.duration))} of {fmtTime(np.duration)}. Skip votes: {np.skip_votes} of {np.skip_needed}
+              {fmtTime(pos)} of {fmtTime(np.duration)} · {np.skip_votes} of {np.skip_needed} skip votes
             </span>
+          </div>
+          <div className="h-progress" aria-hidden>
+            <i key={np.video_id} style={{ transform: `scaleX(${np.duration ? pos / np.duration : 0})` }} />
           </div>
         </div>
       ) : (
         <p className="h-dim">Nothing playing.</p>
       )}
       <div className="h-row h-even">
-        <button className="btn" onClick={() => call("/api/host/player", { action: paused ? "play" : "pause" })}>
+        <button className="btn" disabled={away} onClick={() => call("/api/host/player", { action: paused ? "play" : "pause" })}>
           {paused ? <IconPlay /> : <IconPause />}
           {paused ? "Play" : "Pause"}
         </button>
-        <button className="btn ghost" onClick={() => call("/api/host/player", { action: "skip" }, "Skipped")}>
+        <button className="btn ghost" disabled={away} onClick={() => call("/api/host/player", { action: "skip" }, "Skipped")}>
           <IconSkip />
           Skip
         </button>
@@ -294,6 +304,7 @@ function Transport({ st, offset, call }: P & { offset: number }) {
           min={0}
           max={100}
           value={vol}
+          disabled={away}
           onChange={(e) => setDrag(+e.target.value)}
           onPointerUp={setVolume}
           onKeyUp={setVolume}
@@ -385,9 +396,10 @@ function QueueMod({ st, call }: P) {
       <ul className="h-list" ref={list}>
         {st.queue.map((q) => (
           <li key={q.id} data-flip={q.id}>
+            <Art src={q.thumbnail} />
             <Text
               title={q.title}
-              sub={[q.added_by ?? "party playlist", q.locked ? "plays next" : q.filler ? "" : plural(q.score, "vote"), q.pinned && !q.locked ? "moved to top" : "", q.artist].filter(Boolean).join(", ")}
+              sub={[q.added_by ?? "party playlist", q.locked ? "plays next" : q.filler ? "" : plural(q.score, "vote"), q.pinned && !q.locked ? "moved to top" : "", q.artist].filter(Boolean).join(" · ")}
             />
             {!q.locked && !q.filler && (
               <>

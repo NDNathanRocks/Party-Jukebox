@@ -180,6 +180,25 @@
 .h-np b {
   font: 400 1.125rem/1.2 var(--serif);
 }
+.h-np {
+  position: relative;
+  padding-bottom: 14px;
+}
+.h-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  border-radius: var(--r-full);
+  background: var(--felt-2);
+  overflow: hidden;
+}
+.h-progress i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  transform-origin: left center;
+  transition: transform 1s linear;
+}
 .h-volume {
   display: grid;
   grid-template-columns: auto 1fr minmax(3.6em, auto);
@@ -223,7 +242,15 @@
   min-width: 0;
   display: grid;
 }
-.h-text b,
+.h-text b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .h-text span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -434,5 +461,21 @@
   }
   .h-col {
     gap: var(--s-4);
+  }
+}
+@media (min-width: 1000px) and (min-height: 620px) {
+  /* Pause and Skip stay in reach however long the queue is */
+  .h-cols {
+    align-items: stretch;
+  }
+  .h-col:first-child {
+    display: flex;
+    flex-direction: column;
+  }
+  .h-col:first-child > .h-card:first-child {
+    position: sticky;
+    top: var(--s-2);
+    z-index: 3;
+    box-shadow: 0 0 0 var(--s-2) var(--evergreen);
   }
 }

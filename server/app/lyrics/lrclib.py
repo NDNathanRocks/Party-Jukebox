@@ -93,7 +93,7 @@ class LyricsService:
                 lines = await asyncio.wait_for(asyncio.to_thread(self.ytm.get_timed_lyrics, track.video_id), 10)
             except Exception as e:  # noqa: BLE001 - fall through to LRCLIB
                 log.info("YTM lyrics unavailable for %s: %r", track.title, e)
-                lines = None
+                lines, result["failed"] = None, True
             if lines:
                 result["synced"] = lines
                 result["plain"] = "\n".join(x["text"] for x in lines)
@@ -104,7 +104,7 @@ class LyricsService:
             rec = await self._lookup(track)
         except Exception as e:  # noqa: BLE001 - lyrics are optional, never fail the party
             log.warning("lyrics lookup failed for %s: %r", track.title, e)
-            return result  # don't cache failures
+            return {**result, "failed": True}  # not an answer: the caller may ask again
         if rec:
             result["instrumental"] = bool(rec.get("instrumental"))
             if rec.get("syncedLyrics"):
@@ -112,7 +112,9 @@ class LyricsService:
             if rec.get("plainLyrics"):
                 result["plain"] = rec["plainLyrics"]
             result["source"] = "lrclib"
-        self.cache.set(track.video_id, result)
+            result.pop("failed", None)
+        if not result.get("failed"):
+            self.cache.set(track.video_id, result)
         return result
 
     async def _lookup(self, track: Track) -> dict[str, Any] | None:

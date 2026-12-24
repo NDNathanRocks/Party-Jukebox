@@ -126,6 +126,7 @@ class PearPlayer:
         self._pos_at = time.time()
         self._lost_at: float | None = None
         self.vol: int | None = None
+        self.standby = False  # another agent is running this Pear: leave its queue alone
         self._changed = asyncio.Event()
         self._last_video: str | None = None
         self._emit: Emit | None = None
@@ -291,7 +292,7 @@ class PearPlayer:
         per read, ~1 s of Pear's time each) and Pear's page bogged down. Take a few already-played songs off
         the front after each song change, so it stays small."""
         ids, sel = queue_video_ids(q)
-        if sel < 0 or ids[sel] != self._last_video:
+        if self.standby or sel < 0 or ids[sel] != self._last_video:
             return  # Pear's "selected" mark isn't on what's playing: don't trust the indexes
         n = min(self.TRIM_PER_SONG, sel - self.KEEP_PLAYED)
         for _ in range(max(0, n)):

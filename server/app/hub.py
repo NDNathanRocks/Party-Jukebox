@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,8 +26,6 @@ class Client:
     ws: WebSocket
     role: str  # guest | tv | host
     guest_id: str | None = None
-    connected_at: float = field(default_factory=time.time)
-    last_version: int = -1
     status: dict[str, Any] | None = None  # TVs report what they're showing (for the host)
     outbox: deque[tuple[str, str]] = field(default_factory=deque)  # (kind, text)
     wake: asyncio.Event = field(default_factory=asyncio.Event)

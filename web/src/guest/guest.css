@@ -23,7 +23,7 @@
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: var(--s-1) var(--s-3);
-  min-height: 76px;
+  min-height: 90px; /* room for a title of two lines, so the list below never moves */
   padding-bottom: 10px;
 }
 .g-np-text {
@@ -289,7 +289,6 @@
 .g-empty .record {
   --size: 92px;
   margin: 0 auto var(--s-5);
-  translate: -20% 0; /* sleeve and record together sit in the middle */
 }
 .g-recent {
   margin-top: 20px;
@@ -540,7 +539,7 @@
   color: var(--pine);
   font-weight: 600;
   overflow-wrap: anywhere;
-  box-shadow: var(--e-3);
+  box-shadow: var(--e-1);
   animation: g-rise 320ms var(--ease);
 }
 .g-notice button {
@@ -561,7 +560,7 @@
   padding: var(--s-3);
   background: linear-gradient(var(--paper-hi), var(--paper-lit));
   color: var(--ink);
-  box-shadow: 0 0 0 3px var(--gold), 0 0 44px var(--gold-line), var(--e-3);
+  box-shadow: 0 0 0 3px var(--gold), 0 0 28px var(--gold-line);
   animation: g-on-now 620ms var(--ease);
 }
 .g-on-now .record {
@@ -942,5 +941,34 @@
 @media (max-height: 560px) and (max-width: 899px) {
   .g-stage {
     position: relative;
+  }
+}
+.g-ideas {
+  margin-bottom: var(--s-5);
+  animation: g-view 220ms var(--ease);
+}
+.g-ideas .g-h2 {
+  margin: var(--s-4) 2px var(--s-3);
+}
+/* the name page on a phone held sideways: the button stays in view */
+@media (max-height: 480px) {
+  .g-join {
+    padding: 34px var(--s-5) var(--s-3);
+  }
+  .g-join-card {
+    gap: var(--s-2);
+  }
+  .g-join-card h1 {
+    font-size: 1.625rem;
+  }
+  .g-nametag {
+    margin-top: 0;
+    padding-block: 7px 5px;
+  }
+  .g-nametag input {
+    height: 44px;
+  }
+  .g-join .btn {
+    min-height: 48px;
   }
 }

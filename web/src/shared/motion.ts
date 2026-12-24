@@ -73,7 +73,13 @@ export function useGlide(room: RefObject<HTMLElement | null>, loaded: boolean) {
     const h = banners?.offsetHeight ?? 0;
     const from = (was.current ?? h) - h;
     was.current = h;
-    if (!from || window.scrollY > 0 || calm()) return; // scrolled: the browser keeps the list where it is
+    if (!from) return;
+    if (window.scrollY > 0) {
+      // scrolled: the browser keeps the list where it is, except Safari
+      if (!CSS.supports("overflow-anchor", "auto")) window.scrollBy(0, -from);
+      return;
+    }
+    if (calm()) return;
     // on a phone the tabs are fixed to the screen, so only the page above them moves
     const parts = window.innerWidth < 900 ? [box.querySelector("main")] : Array.from(box.children).filter((el) => el !== banners);
     for (const el of parts) el?.animate?.([{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 340, easing: EASE_OUT });

@@ -173,15 +173,17 @@ class Resolver:
         if not query:
             return []
         local = self.local_catalog() if self.local_catalog else None
-        if local is not None:
-            out = await self._search_both(query, limit)
-            if out:
-                self._remember(out)
-                return out[:limit]
-        songs: list[Candidate] = await self._cat("search_songs", query, limit, cache_key=("s", fold(query)))
-        out = [c.track for c in songs if c.track.video_id not in self.unplayable]
+        out = await self._search_both(query, limit) if local is not None else []
+        if not out:
+            songs: list[Candidate] = await self._cat("search_songs", query, limit, cache_key=("s", fold(query)))
+            out = [c.track for c in songs if c.track.video_id not in self.unplayable]
         if len(out) < 4:
-            vids: list[Candidate] = await self._cat("search_videos", query, 6, cache_key=("v", fold(query)))
+            try:
+                vids: list[Candidate] = await self._cat("search_videos", query, 6, cache_key=("v", fold(query)))
+            except LookupError_:
+                if not out:
+                    raise
+                vids = []  # the few songs we do have are worth showing
             out += [c.track for c in vids if c.track.video_id not in {t.video_id for t in out}
                     and c.track.video_id not in self.unplayable]
         self._remember(out)
@@ -392,10 +394,11 @@ class Resolver:
         if cached is not None:
             return cached or None
         best: dict[str, Any] | None = None
+        failed: LookupError_ | None = None  # "couldn't look" isn't "there's none", and mustn't be remembered as that
         try:
             info = await self._cat("get_video", track.video_id, cache_key=("vi", track.video_id))
-        except LookupError_:
-            info = None
+        except LookupError_ as e:
+            info, failed = None, e
         if info and info.video_type in ("MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC") and info.playable_in_embed:
             # The track itself is a video: perfectly synced by definition.
             best = {"video_id": info.video_id, "duration": info.duration, "synced": True, "offset": 0.0}
@@ -426,8 +429,8 @@ class Resolver:
             for q in (f"{track.artist} {track.title}", f"{track.artist} {track.title} official video"):
                 try:
                     vids = await self._cat("search_videos", q, 10, cache_key=("v", fold(q)))
-                except LookupError_:
-                    vids = []
+                except LookupError_ as e:
+                    vids, failed = [], e
                 scored += score(vids)
                 if any(p < 10 for p, _, _ in scored):
                     break
@@ -436,7 +439,8 @@ class Resolver:
             for vid in ids:
                 try:
                     vi = await self._cat("get_video", vid, cache_key=("vi", vid))
-                except LookupError_:
+                except LookupError_ as e:
+                    failed = e
                     continue
                 if not vi or not vi.playable_in_embed:
                     continue
@@ -450,5 +454,7 @@ class Resolver:
                 best = {"video_id": vi.video_id, "duration": vi.duration, "synced": diff <= 2, "offset": 0.0,
                         "duration_diff": diff}
                 break
+        if failed and not best:
+            raise failed
         self.cache.set(key, best or {}, 6 * 3600)
         return best

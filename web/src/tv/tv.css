@@ -88,16 +88,18 @@
   bottom: 27vh;
 }
 .tv.mode-lyrics .tv-lyrics-wrap {
-  left: 6vw;
   right: 32vw;
   top: 10vh;
-  bottom: 24vh;
+  bottom: 27vh;
 }
 .tv-lyrics-wrap {
   transition: transform 700ms var(--ease), opacity 500ms;
 }
 .tv.announcing .tv-lyrics-wrap {
   transform: translateY(8vh); /* room for the announcement */
+}
+.tv.announcing .tv-lyrics {
+  bottom: 8vh; /* and still clear of the song below */
 }
 .tv.paused .tv-lyrics-wrap {
   opacity: 0;
@@ -234,8 +236,8 @@
   gap: 1.4vw;
 }
 .tv-qr {
-  width: 18vh;
-  height: 18vh;
+  width: 22vh;
+  height: 22vh;
   flex: none;
   border-radius: 0.5vh;
   overflow: hidden;
@@ -408,7 +410,22 @@
   font-size: 3.8vh;
 }
 
+/* no video for this song: the record takes its place */
+.tv.mode-video:not(.has-video) .tv-np {
+  bottom: 24vh;
+}
+.tv.mode-video:not(.has-video) .tv-np .record {
+  --size: 44vh;
+}
+.tv.mode-video:not(.has-video) .tv-np-title {
+  font-size: 6vh;
+  white-space: normal;
+  text-wrap: balance;
+}
 /* ---------- info mode ---------- */
+.tv.mode-info .tv-floater {
+  --lane: 42vw;
+}
 .tv-info {
   position: absolute;
   inset: 10vh 5vw 6vh;
@@ -717,8 +734,11 @@
   overflow: hidden;
 }
 .tv-floater {
+  /* up the free lane between the words and the queue, never over what people are reading */
+  --lane: 55.4vw;
+  width: 6vw;
   position: absolute;
-  bottom: 12vh;
+  bottom: 27vh;
   display: grid;
   justify-items: center;
   will-change: transform, opacity;
@@ -736,6 +756,10 @@
   background: var(--shade);
   padding: 0.2vh 1vh;
   border-radius: 0.4vh;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 @keyframes float-up {
   0% {
@@ -748,7 +772,7 @@
   }
   100% {
     opacity: 0;
-    transform: translateY(-60vh) scale(1.1);
+    transform: translateY(-52vh) scale(1.1);
   }
 }
 

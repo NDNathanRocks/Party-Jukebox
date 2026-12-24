@@ -3,11 +3,11 @@ import { ApiError, api, loadGuest, saveGuest, type GuestIdentity } from "../shar
 import { Garland } from "../shared/Garland";
 import { useMedia } from "../shared/hooks";
 import { IconClose, IconList, IconMe, IconPlus } from "../shared/icons";
-import { useLive } from "../shared/live";
+import { estPosition, useLive } from "../shared/live";
 import { settleVotes, type Votes } from "../shared/logic";
 import { calm, flyFrom, useGlide } from "../shared/motion";
 import { session } from "../shared/store";
-import type { PartyState, QueueItem } from "../shared/types";
+import type { PartyEvent, PartyState, QueueItem } from "../shared/types";
 import { Record as Disc } from "../shared/ui";
 import { AddView } from "./Add";
 import { Join } from "./Join";
@@ -38,7 +38,8 @@ export default function Guest() {
 }
 
 function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | null) => void }) {
-  const live = useLive({ role: "guest", guestId: me.guest_id });
+  const heard = useRef<(e: PartyEvent) => void>(() => {});
+  const live = useLive({ role: "guest", guestId: me.guest_id, onEvent: (e) => heard.current(e) });
   const st = live.state;
   const [tab, setTab] = useState<Tab>(() => (session.get("jukebox.shared") ? "add" : "queue"));
   const wide = useMedia("(min-width: 1200px)"); // room for the queue and the search side by side
@@ -57,6 +58,17 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
     const t = setTimeout(() => setNotice(null), notice.tone === "warn" || notice.undo || notice.song ? 6000 : 3500);
     return () => clearTimeout(t);
   }, [notice]);
+
+  heard.current = (e) => {
+    // sent just before the song leaves the queue, so it can still be found there
+    if (e.kind === "unavailable" && st?.queue.some((q) => q.mine && q.title === e.title))
+      say(`"${e.title}" can't be played here, so it was taken out. Try another version.`, "warn");
+  };
+
+  // The announcement is down: the next one shows again, even if it says the same.
+  useEffect(() => {
+    if (st && !st.announcement) setAnnGone("");
+  }, [st]);
 
   // Back online: the message about being offline has had its day.
   useEffect(() => {
@@ -108,7 +120,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
     if (st) setVotes((v) => settleVotes(v, st.queue, Date.now()));
   }, [st]);
 
-  useMySongAlerts(st, say);
+  useMySongAlerts(st, live.offset, say);
   const room = useRef<HTMLDivElement>(null);
   useGlide(room, !!st);
   useLanding(st);
@@ -147,7 +159,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   const queue = <QueueView st={st} votes={votes} fresh={fresh} onSettled={settled} onVote={vote} onAdd={() => go("add")} />;
   const views: Record<Tab, ReactNode> = {
     queue,
-    add: <AddView st={st} say={say} onErr={onErr} onAdded={added} kept={kept} />,
+    add: <AddView st={st} connected={live.connected} say={say} onErr={onErr} onAdded={added} kept={kept} />,
     mine: <MineView st={st} offset={live.offset} onErr={onErr} say={say} onAdd={() => go("add")} me={me} onRename={setMe} />,
   };
 
@@ -221,7 +233,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
 
 /** "Your song is up next" / "Your song is on now": a message and a buzz when that changes. People wander off and
  * miss their own pick. Nothing fires for what was already up next or playing when the page opened. */
-function useMySongAlerts(st: PartyState | null, say: Say) {
+function useMySongAlerts(st: PartyState | null, offset: number, say: Say) {
   const last = useRef<{ next: string | null; now: string | null } | null>(null);
   useEffect(() => {
     if (!st) return;
@@ -239,9 +251,9 @@ function useMySongAlerts(st: PartyState | null, say: Say) {
         /* not on this phone */
       }
     };
-    if (np && cur.now !== prev.now) buzz("Your song is on now", np);
+    if (np && cur.now !== prev.now && estPosition(np, offset) < 20) buzz("Your song is on now", np);
     else if (next && cur.next !== prev.next) buzz(`Your song is up next: "${next.title}"`);
-  }, [st, say]);
+  }, [st, offset, say]);
 }
 
 /** The song at the top of the queue lands in the header when it starts: one record on its way, not two. */

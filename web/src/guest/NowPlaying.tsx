@@ -93,7 +93,7 @@ export function NowPlaying({ st, offset, onErr, say }: { st: PartyState | null; 
         <span className="sr-only">
           {fmtTime(pos)} of {fmtTime(np.duration)}
         </span>
-        <i style={{ transform: `scaleX(${np.duration ? pos / np.duration : 0})` }} />
+        <i key={np.video_id} style={{ transform: `scaleX(${np.duration ? pos / np.duration : 0})` }} />
       </div>
     </div>
   );

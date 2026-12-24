@@ -20,13 +20,13 @@ These are the calls made while building overnight (Dec 13), each with the reason
 - **Autoplay protection:** if YouTube's autoplay sneaks in after one of our songs (because a hand-off was missed), the conductor replaces it with the guest queue within about 3 seconds. A song you start yourself in Pear is left to finish.
 - **Pausing:** if you pause, from the host screen or in Pear, the conductor stops advancing until you press Play.
 - **Offline autopilot:** the server keeps the agent told what should play next. If the internet drops near the end of a song, the agent queues that song into Pear itself, so the music never stops and autoplay never takes over. When the connection returns, the server recognises the song and takes over again.
-- **Player or agent disconnects:** a hand-off that might not have landed goes back into the queue (pinned to the top), so nothing is lost. The TV and host screens show the status, the guest page shows "your songs are safe", and everything reconnects on its own with backoff.
+- **Player or agent disconnects:** a hand-off that might not have landed goes back into the queue, still next in line, so nothing is lost. The TV and host screens show the status, the guest page shows "your songs are safe", and everything reconnects on its own with backoff.
 
 ## Party rules (all changeable live from /host)
 
 - **5 songs waiting per person.** A song stops counting once it starts playing.
 - **Ordering:** score (up minus down), ties to the earlier add, host pins on top.
-- **Fairness:** of any 5 songs in a row, one person gets at most 2, and never two in a row, while someone else has a song waiting. Songs that already played count, so whoever is waiting gets their turn as the evening goes on. One exception: right after the song that's on, a song people voted up may follow another by the same person. Nothing is ever dropped, only reordered.
+- **Fairness:** of any 5 songs in a row, one person gets at most 2, and never two in a row, while someone else has a song waiting. Songs that already played count, so whoever is waiting gets their turn as the evening goes on. One exception: a song may follow another by the same person if it has more votes than that one had. The rule looks only at whose songs came before and at the votes, so the order shown is the order played. Nothing is ever dropped, only reordered.
 - **Vote to skip:** "active recently" means anyone who joined, voted, added, or had the page open (a WebSocket ping every 15 seconds) in the last 10 minutes. The song skips when votes exceed 50% of active guests: 3 of 4, or 4 of 6.
 - **Duplicates:** blocked by video id *and* by normalised title + primary artist, so a "Remastered" re-upload still counts as a duplicate. "Played recently" means the last 90 minutes. Filler songs don't block guest requests. A guest who asks for the playlist song that is already lined up gets the credit for it. Search still shows every version of a song, since a remix or a live cut may be exactly what someone wants.
 - **Christmas-only:** shows a banner on the TV and phones, and gives festive songs a little tree badge. It never blocks songs.

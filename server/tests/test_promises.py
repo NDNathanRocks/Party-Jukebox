@@ -1,0 +1,345 @@
+"""What the screens say has to be what happens: the order, skips, "next", a song that was cut off, Undo."""
+from __future__ import annotations
+
+import asyncio
+import random
+import time
+
+import httpx
+import pytest
+from rig import Rig, host_headers, join, search_ref, wait_for
+from test_engine import Clock, T
+from test_pear_load import FakePear
+from test_pear_load import player as pear
+
+from app.agent_link import AgentLink
+from app.catalog.fake import TRACKS, FakeCatalog, FakeSpotify
+from app.catalog.matcher import Candidate
+from app.catalog.resolver import LookupError_, Resolver
+from app.conductor import Conductor
+from app.engine import PartyEngine, RuleError
+from app.lyrics.lrclib import LyricsService
+from app.models import Track
+
+
+# ---------------------------------------------------------------- the order
+def random_party(seed: int) -> PartyEngine:
+    r = random.Random(seed)
+    e = PartyEngine(clock=Clock())
+    who = [e.join(f"G{i}").id for i in range(r.randint(2, 6))]
+    n = 0
+    for g in who:
+        for _ in range(r.randint(0, 5)):
+            item = e.add(g, T(n))
+            n += 1
+            e.clock.tick()
+            for v in who:
+                if r.random() < 0.4:
+                    e.vote(v, item.id, r.choice((1, 1, -1)))
+    if e.queue and r.random() < 0.3:
+        e.move_to_top(r.choice(list(e.queue)))
+    return e
+
+
+def test_the_order_on_the_phones_is_the_order_that_plays_whatever_the_votes():
+    for seed in range(300):
+        e = random_party(seed)
+        shown = [q.track.video_id for q in e.ordered_queue()]
+        played = []
+        while got := e.take_next():
+            e.track_started(got[0])
+            played.append(got[0].video_id)
+        assert played == shown, f"party {seed}"
+
+
+def test_votes_let_one_song_follow_another_but_not_a_whole_run_of_them():
+    e = PartyEngine(clock=Clock())
+    a, b = e.join("Ana").id, e.join("Ben").id
+    mine = [e.add(a, T(i)) for i in range(3)]
+    e.add(b, T(9))
+    e.track_started(e.take_next()[0])  # Ana's, without votes
+    for q in mine[1:]:
+        e.vote(b, q.id, 1)
+    assert [q.guest_id for q in e.ordered_queue()] == [a, b, a]
+
+
+# ----------------------------------------------------------- "plays next"
+def test_a_song_that_comes_back_from_the_player_is_still_next():
+    e = PartyEngine(clock=Clock())
+    a, b = e.join("Ana").id, e.join("Ben").id
+    first = e.add(a, T(1))
+    other = e.add(b, T(2))
+    e.take_next()
+    e.vote(a, other.id, 1)
+    e.release_locked()
+    assert e.ordered_queue()[0] is first
+    assert not e.public_state()["queue"][0]["pinned"]  # nobody moved it
+    e.clock.tick()
+    e.move_to_top(other.id)  # but the host still can
+    assert e.ordered_queue()[0] is other
+
+
+def test_a_song_that_was_next_before_a_restart_is_next_and_not_marked_as_moved():
+    e = PartyEngine(clock=Clock())
+    a = e.join("Ana").id
+    e.add(a, T(1))
+    e.add(a, T(2))
+    e.take_next()
+    back = PartyEngine(clock=e.clock)
+    back.recover(e.snapshot())
+    top = back.public_state()["queue"][0]
+    assert top["video_id"] == T(1).video_id and not top["pinned"]
+
+
+async def test_a_banned_guests_song_is_not_played_even_if_it_was_next(rig):
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a, b, H = await join(c, "Ana"), await join(c, "Ben"), await host_headers(c)
+        for h, q in ((a, "toxic"), (b, "africa"), (a, "jingle bell rock")):
+            await c.post("/api/add", json={"ref": await search_ref(c, h, q)}, headers=h)
+        E = rig.party.engine
+        await wait_for(lambda: E.now_playing and E.now_playing.is_playing, msg="playing")
+        await rig.player.seek(rig.player.cur["duration"] - 8)
+        await wait_for(lambda: rig.party.conductor.handed, msg="handed over")
+        assert E.locked_next.guest_id == b["X-Guest-Id"]
+        await c.post("/api/host/guest", json={"action": "ban", "guest_id": b["X-Guest-Id"]}, headers=H)
+        assert not E.locked_next
+        await wait_for(lambda: E.now_playing.track.title == "Jingle Bell Rock", 20, "the next guest's song")
+        assert "Africa" not in [h.track.title for h in E.history]
+
+
+# ------------------------------------------------------------------ skips
+async def test_votes_that_become_enough_when_people_leave_do_skip(rig):
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        people = [await join(c, n) for n in ("Ana", "Ben", "Cleo", "Dan")]
+        for q in ("toxic", "africa"):
+            await c.post("/api/add", json={"ref": await search_ref(c, people[0], q)}, headers=people[0])
+        E = rig.party.engine
+        await wait_for(lambda: E.now_playing and E.now_playing.is_playing, msg="playing")
+        await c.post("/api/skip", json={"on": True}, headers=people[1])
+        await asyncio.sleep(1)
+        assert E.now_playing.track.title == "Toxic"
+        for g in people[:1] + people[2:]:
+            E.guests[g["X-Guest-Id"]].last_seen = 0
+        await wait_for(lambda: E.now_playing.track.title == "Africa", msg="skipped")
+
+
+async def test_a_skip_that_failed_while_paused_is_tried_again():
+    c = alone()
+    c.link.ws, c.link.player_connected = object(), True
+    c.engine.now_playing.is_playing = False
+    c.skip_for = "aaaaaaaaaaa"
+    tried = []
+
+    async def skip(reason="host", video_id=None):
+        tried.append(reason)
+        return True
+
+    c.skip = skip
+    await c.tick()
+    assert tried == ["retry"]
+
+
+# ------------------------------------------------- the player goes away
+def alone(duration: int = 200) -> Conductor:
+    e = PartyEngine(clock=Clock())
+    e.track_started(Track("aaaaaaaaaaa", "Song", "Artist", duration))
+    e.now_playing.source = "guest"
+    return Conductor(e, AgentLink(), None, None, lambda: None, clock=e.clock)
+
+
+def test_the_clock_stops_when_the_player_goes_away():
+    c = alone()
+    c.clock.tick(50)
+    c.player_gone()
+    c.clock.tick(1000)
+    assert c.remaining(c.engine.now_playing) == pytest.approx(150)
+    c.player_gone()  # the agent reconnected and the player is still away
+    assert c.was_playing
+
+
+async def test_a_song_cut_off_by_the_party_pc_going_away_is_played_again():
+    c = alone()
+    given = []
+
+    async def hand(track, action):
+        given.append((track.video_id, action))
+        return True
+
+    c._hand = hand
+    c.clock.tick(50)
+    c.agent_gone()
+    c.clock.tick(1000)
+    c.player_is_empty()
+    await c._start_again(c.engine.now_playing)
+    assert given == [("aaaaaaaaaaa", "play_now")]
+
+
+async def test_a_reconnect_tells_the_tv_where_the_song_is():
+    c = alone()
+    sent = []
+
+    async def emit(msg, roles=None):
+        sent.append(msg)
+
+    c.emit = emit
+    await c.on_track({"type": "track", "video_id": "aaaaaaaaaaa", "position": 42, "is_playing": True})
+    assert [(m["position"], m["is_playing"]) for m in sent if m["type"] == "pos"] == [(42, True)]
+
+
+async def test_an_agent_that_stands_by_leaves_the_queue_alone():
+    fake = FakePear([f"s{i}" for i in range(60)], sel=50)
+    p, gone = pear(fake), []
+
+    async def req(method, path, **k):
+        gone.append(path)
+
+    p._req, p._last_video = req, "s50"
+    p.standby = True
+    await p._trim_played(fake.queue())
+    assert not gone
+    p.standby = False
+    await p._trim_played(fake.queue())
+    assert gone
+
+
+# --------------------------------------------------- lookups that failed
+class Flaky(FakeCatalog):
+    def __init__(self):
+        super().__init__()
+        self.down = True
+
+    def __getattribute__(self, name):
+        got = super().__getattribute__(name)
+        if name in ("search_videos", "get_video") and super().__getattribute__("down"):
+            def fail(*a, **k):
+                raise ConnectionError("no answer")
+            return fail
+        return got
+
+
+async def test_words_and_video_are_looked_up_again_after_a_failure():
+    calls = 0
+    song = TRACKS[0]
+
+    def lrclib(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectTimeout("slow")
+        return httpx.Response(200, json={"trackName": song.title, "artistName": song.artist, "duration": song.duration,
+                                         "syncedLyrics": "[00:01.00]one\n[00:02.00]two"})
+
+    ly = LyricsService(httpx.AsyncClient(base_url="https://x", transport=httpx.MockTransport(lrclib)))
+    e = PartyEngine()
+    c = Conductor(e, AgentLink(), None, ly, lambda: None)
+    await c._load_media(song, prefetch=True)
+    e.track_started(song)
+    await c._load_media(song)
+    assert c.current_media()["lyrics"]["synced"]
+
+
+async def test_no_video_is_only_remembered_if_someone_really_looked():
+    cat = Flaky()
+    r = Resolver(cat, FakeSpotify())
+    with pytest.raises(LookupError_):
+        await r.find_music_video(TRACKS[0])
+    assert r.cache.get(("mv", TRACKS[0].video_id)) is None
+
+
+async def test_words_are_fetched_for_a_song_that_was_on_before_a_restart():
+    c = alone()
+    asked = []
+
+    async def load(track, prefetch=False):
+        asked.append(track.video_id)
+
+    c._load_media = load
+    await c.on_track({"type": "track", "video_id": "aaaaaaaaaaa", "position": 42, "is_playing": True})
+    await asyncio.sleep(0)
+    assert asked == ["aaaaaaaaaaa"]
+
+
+class Videos:
+    """A catalogue that knows one song and a few videos of others."""
+
+    def search_songs(self, query, limit=10):
+        return [Candidate(Track("s0000000000", "Rare Song", "Someone", 200), "song", None)]
+
+    def search_videos(self, query, limit=10):
+        return [Candidate(Track(f"v000000000{i}", f"Rare Song live {i}", "Someone", 300 + i), "video", "MUSIC_VIDEO_TYPE_OMV")
+                for i in range(3)]
+
+
+async def test_videos_fill_a_short_list_with_the_party_pc_connected_too():
+    r = Resolver(Videos(), FakeSpotify(), local_catalog=Videos)
+    assert len(await r.search("rare song")) == 4
+
+
+# ------------------------------------------------------------------- undo
+def test_undo_puts_a_song_back_in_its_place_with_its_votes():
+    e = PartyEngine(clock=Clock())
+    a, b = e.join("Ana").id, e.join("Ben").id
+    first = e.add(a, T(1))
+    e.clock.tick()
+    e.add(b, T(2))
+    e.vote(b, first.id, 1)
+    before = [(q.id, q.score) for q in e.ordered_queue()]
+    e.remove(first.id, guest_id=a)
+    with pytest.raises(RuleError):
+        e.undo_remove(first.id, b)  # not theirs
+    e.undo_remove(first.id, a)
+    assert [(q.id, q.score) for q in e.ordered_queue()] == before
+    with pytest.raises(RuleError):
+        e.undo_remove(first.id, a)  # only once
+
+
+def test_undo_keeps_to_the_rules():
+    e = PartyEngine(clock=Clock())
+    a = e.join("Ana").id
+    item = e.add(a, T(1))
+    e.remove(item.id, guest_id=a)
+    e.add(a, T(1))
+    with pytest.raises(RuleError) as err:
+        e.undo_remove(item.id, a)
+    assert err.value.code == "duplicate_queued"
+    late = e.add(a, T(2))
+    e.remove(late.id, guest_id=a)
+    e.clock.tick(120)
+    with pytest.raises(RuleError):
+        e.undo_remove(late.id, a)
+
+
+# ------------------------------------------------------------------ ideas
+async def test_ideas_are_songs_that_can_be_added_right_now(rig):
+    E = rig.party.engine
+    E.filler.tracks = TRACKS[:8] + [Track("longlonglon", "Very Long", "X", 9999)]
+    E._changed()
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        assert (await c.get("/api/ideas")).status_code == 401
+        a = await join(c, "Ana")
+        await wait_for(lambda: E.now_playing, msg="playing")
+        await c.post("/api/add", json={"ref": f"yt:{TRACKS[3].video_id}"}, headers=a)
+        got = (await c.get("/api/ideas", headers=a)).json()["results"]
+        ids = {t["video_id"] for t in got}
+        assert 0 < len(got) <= 6
+        assert not ids & {TRACKS[3].video_id, "longlonglon", E.now_playing.track.video_id}
+        assert (await c.post("/api/add", json={"ref": got[0]["ref"]}, headers=a)).json()["ok"]
+
+
+# --------------------------------------------------------------- restarts
+async def test_a_server_that_just_started_says_so_until_the_backup_is_in(tmp_path):
+    rig = Rig(tmp_path)
+    await rig.start_server()
+    try:
+        async with httpx.AsyncClient(base_url=rig.url) as c:
+            assert (await c.get("/api/state")).json()["restoring"] is True
+            rig.party.booted_at = time.time() - 60  # nobody is coming: this is what there is
+            assert (await c.get("/api/state")).json()["restoring"] is False
+            rig.party.booted_at = time.time()
+            await rig.start_agent()
+            await wait_for(lambda: rig.party.link.connected, msg="agent")
+            assert (await c.get("/api/state")).json()["restoring"] is False
+    finally:
+        if rig.agent:
+            await rig.stop_agent()
+        await rig.stop_server()

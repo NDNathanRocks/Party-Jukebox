@@ -20,6 +20,7 @@ MAX_NAME_LEN = 24
 MAX_QUEUE_TOTAL = 300  # hard safety cap on the whole queue
 HISTORY_KEEP = 200
 RECENT_SHOWN = 10  # "just played" on phones
+UNDO_SECONDS = 60  # how long a song a guest took out can be put back
 MAX_GUESTS = 500  # far more than a house holds; past it, idle names without songs make room
 
 
@@ -49,6 +50,7 @@ class NowPlaying:
     position: float = 0.0
     position_at: float = 0.0  # server clock when position was reported
     is_playing: bool = True
+    score: int = 0  # the votes it had when its turn came
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +62,7 @@ class NowPlaying:
             "position": self.position,
             "position_at": self.position_at,
             "is_playing": self.is_playing,
+            "score": self.score,
         }
 
     @classmethod
@@ -73,6 +76,7 @@ class NowPlaying:
             position=d.get("position", 0.0),
             position_at=d.get("position_at", 0.0),
             is_playing=d.get("is_playing", True),
+            score=d.get("score", 0),
         )
 
 
@@ -111,14 +115,16 @@ class HistoryEntry:
     guest_id: str | None
     source: str
     played_at: float
+    score: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {"track": self.track.to_dict(), "guest_id": self.guest_id,
-                "source": self.source, "played_at": self.played_at}
+                "source": self.source, "played_at": self.played_at, "score": self.score}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> HistoryEntry:
-        return cls(Track.from_dict(d["track"]), d.get("guest_id"), d.get("source", "guest"), d["played_at"])
+        return cls(Track.from_dict(d["track"]), d.get("guest_id"), d.get("source", "guest"), d["played_at"],
+                   d.get("score", 0))
 
 
 def _same_song(a: Track, b: Track) -> bool:
@@ -142,6 +148,7 @@ class PartyEngine:
         self.show_fallback: bool = False
         self.announcement: str = ""
         self.host_paused = False
+        self._removed: dict[str, tuple[float, QueueItem]] = {}  # what guests just took out, for Undo
         self._ordered: tuple[int, list[QueueItem]] = (-1, [])  # the order at that version: every phone asks for it
         self._views: dict[bool, tuple[int, list[dict[str, Any]]]] = {}  # the same for what they're shown
         self.version = 0  # bumps on every state change; used by clients and snapshots
@@ -266,6 +273,21 @@ class PartyEngine:
         if not as_host and item.guest_id != guest_id:
             raise RuleError("not_yours", "You can only remove songs you added.")
         del self.queue[item_id]
+        if not as_host:
+            now = self.clock()
+            self._removed = {k: v for k, v in self._removed.items() if now - v[0] < UNDO_SECONDS}
+            self._removed[item_id] = (now, item)
+        self._changed()
+        return item
+
+    def undo_remove(self, item_id: str, guest_id: str) -> QueueItem:
+        """Put a song back exactly as it was: its place in line and its votes."""
+        at, item = self._removed.get(item_id, (0.0, None))
+        if not item or item.guest_id != guest_id or self.clock() - at >= UNDO_SECONDS:
+            raise RuleError("not_found", "It's too late to undo that. You can add the song again.")
+        self.check_can_add(guest_id, item.track)
+        del self._removed[item_id]
+        self.queue[item.id] = item
         self._changed()
         return item
 
@@ -286,47 +308,51 @@ class PartyEngine:
         return item
 
     def ordered_queue(self) -> list[QueueItem]:
-        """Votes order the queue; ties go to the earlier add; host pins go first.
+        """Votes order the queue; ties go to the earlier add; host pins go first, and so does a song the player
+        had already been given.
 
         Fairness: of any ``fairness_window`` songs in a row a single guest gets at most
         ``fairness_max_in_window``, and never two in a row, while someone else is waiting. Songs that just
-        played count too: otherwise whoever is first would be first again after every song. Right after the
-        song that's on, votes may still win: a song people voted up can follow another by the same guest.
+        played count too: otherwise whoever is first would be first again after every song. Votes may still
+        win: a song can follow another by the same guest if it has more votes than that one had. The order
+        depends only on whose songs came before and on the votes, so what's shown is what will play.
         """
         if self._ordered[0] != self.version:
             self._ordered = (self.version, self._order())
         return list(self._ordered[1])
 
-    def _turns(self, n: int) -> list[str | None]:
-        """Who had the last n songs, up to the one already handed to the player (None: nobody's)."""
-        turns = [h.guest_id if h.source == "guest" else None for h in self.history[-n:]]
+    def _turns(self, n: int) -> list[tuple[str | None, int]]:
+        """Who had the last n songs, and with how many votes, up to the one already handed to the player
+        (None: nobody's)."""
+        turns = [(h.guest_id if h.source == "guest" else None, h.score) for h in self.history[-n:]]
         if self.now_playing:
-            turns.append(self.now_playing.guest_id)
+            turns.append((self.now_playing.guest_id, self.now_playing.score))
         if self.locked_next:
-            turns.append(self.locked_next.guest_id)
+            turns.append((self.locked_next.guest_id, self.locked_next.score))
         elif self.locked_filler:
-            turns.append(None)
+            turns.append((None, 0))
         return turns
 
     def _order(self) -> list[QueueItem]:
-        pinned = sorted((q for q in self.queue.values() if q.pinned_at is not None),
-                        key=lambda q: -q.pinned_at)  # latest pin on top
-        rest = sorted((q for q in self.queue.values() if q.pinned_at is None),
-                      key=lambda q: (-q.score, q.added_at))
+        def put_first(q: QueueItem) -> float:
+            return max(q.pinned_at or 0, q.next_at or 0)
+
+        pinned = sorted((q for q in self.queue.values() if put_first(q)), key=lambda q: -put_first(q))  # latest on top
+        rest = sorted((q for q in self.queue.values() if not put_first(q)), key=lambda q: (-q.score, q.added_at))
         out: list[QueueItem] = list(pinned)
         others, cap = self.rules.fairness_window - 1, self.rules.fairness_max_in_window
-        turns = self._turns(max(1, others)) + [q.guest_id for q in pinned]
+        turns = self._turns(max(1, others)) + [(q.guest_id, q.score) for q in pinned]
         while rest:
-            prev = turns[-1] if turns else None
-            recent = turns[-others:] if others else []
+            prev, votes = turns[-1] if turns else (None, 0)
+            recent = [g for g, _ in turns[-others:]] if others else []
             fair = [q for q in rest if recent.count(q.guest_id) < cap]
             pick = next((q for q in fair if q.guest_id != prev), None)
-            if pick and not out and fair[0].score > pick.score:
+            if pick and fair[0].score > max(pick.score, votes):
                 pick = fair[0]
             pick = pick or next((q for q in rest if q.guest_id != prev), rest[0])
             out.append(pick)
             rest.remove(pick)
-            turns.append(pick.guest_id)
+            turns.append((pick.guest_id, pick.score))
         return out
 
     # ---------------------------------------------------------------- skipping
@@ -344,9 +370,11 @@ class PartyEngine:
         else:
             self.skip_votes.discard(g.id)
         self._changed(save_now=False)
-        active = self.active_guest_ids()
-        votes = len(self.skip_votes & active)
-        return votes >= self.skip_needed()
+        return self.skip_wanted()
+
+    def skip_wanted(self) -> bool:
+        votes = len(self.skip_votes & self.active_guest_ids())
+        return bool(self.now_playing) and 0 < votes >= self.skip_needed()
 
     # ------------------------------------------------------------- host tools
     def move_to_top(self, item_id: str) -> None:
@@ -374,6 +402,8 @@ class PartyEngine:
             for q in list(self.queue.values()):
                 if q.guest_id == guest_id:
                     del self.queue[q.id]
+            if self.locked_next and self.locked_next.guest_id == guest_id:
+                self.locked_next = None
             for q in self.queue.values():
                 q.up.discard(guest_id)
                 q.down.discard(guest_id)
@@ -421,6 +451,7 @@ class PartyEngine:
             if np and np.track.video_id == item.track.video_id:
                 self._changed()
                 continue  # it's on right now: that was its turn
+            item.next_at = None
             self.locked_next = item
             self._changed()
             return item.track, "guest", item
@@ -453,8 +484,9 @@ class PartyEngine:
         return t
 
     def release_locked(self) -> None:
-        """Put a locked-but-not-started guest song back into the votable queue."""
+        """Put a locked-but-not-started guest song back into the queue. It's still the next one."""
         if self.locked_next:
+            self.locked_next.next_at = self.clock()
             self.queue[self.locked_next.id] = self.locked_next
             self.locked_next = None
         self.locked_filler = None
@@ -470,7 +502,7 @@ class PartyEngine:
             self.locked_next = None
             item.track.duration = item.track.duration or track.duration
             np = NowPlaying(track=item.track, source="guest", guest_id=item.guest_id, item_id=item.id,
-                            started_at=now, position_at=now)
+                            started_at=now, position_at=now, score=item.score)
         elif self.locked_filler and self.locked_filler.video_id == track.video_id:
             np = NowPlaying(track=self.locked_filler, source="filler", started_at=now, position_at=now)
             self.locked_filler = None
@@ -481,7 +513,7 @@ class PartyEngine:
             if queued:
                 del self.queue[queued.id]
                 np = NowPlaying(track=queued.track, source="guest", guest_id=queued.guest_id, item_id=queued.id,
-                                started_at=now, position_at=now)
+                                started_at=now, position_at=now, score=queued.score)
             elif filler:
                 # the agent played the filler on its own while the cloud was unreachable
                 if self.filler.peek() and self.filler.peek().video_id == filler.video_id:
@@ -503,7 +535,7 @@ class PartyEngine:
             self._changed()
 
     def _archive(self, np: NowPlaying, now: float) -> None:
-        self.history.append(HistoryEntry(np.track, np.guest_id, np.source, now))
+        self.history.append(HistoryEntry(np.track, np.guest_id, np.source, now, np.score))
         if len(self.history) > HISTORY_KEEP:
             self.history = self.history[-HISTORY_KEEP:]
 
@@ -629,7 +661,7 @@ class PartyEngine:
                 self.queue.pop(item.id, None)
                 if self.locked_next is item:
                     self.locked_next = None
-                self.history.append(HistoryEntry(item.track, item.guest_id, "guest", now))
+                self.history.append(HistoryEntry(item.track, item.guest_id, "guest", now, item.score))
             elif self.filler.peek() and self.filler.peek().video_id == vid:
                 self.history.append(HistoryEntry(self.filler.next_track(), None, "filler", now))
         self._changed()
@@ -683,7 +715,7 @@ class PartyEngine:
         # the queue so it is never lost. Duplicate start is handled in track_started.
         if ln:
             item = QueueItem.from_dict(ln)
-            item.pinned_at = item.pinned_at or self.clock()
+            item.next_at = self.clock()
             self.queue[item.id] = item
         self.locked_next = None
         self.locked_filler = None

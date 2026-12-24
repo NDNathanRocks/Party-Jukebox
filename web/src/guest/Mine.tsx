@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, saveGuest, type GuestIdentity } from "../shared/api";
 import { useTick } from "../shared/hooks";
 import { serverNow } from "../shared/live";
 import { etaLabel, etaMinutes } from "../shared/logic";
+import { useFlip } from "../shared/motion";
 import type { PartyState, QueueItem } from "../shared/types";
 import { Art, Record, StripSkeletons } from "../shared/ui";
 import type { Say } from "./Guest";
@@ -25,7 +26,7 @@ export function MineView({ st, offset, onErr, say, onAdd, me, onRename }: Props)
     try {
       await api("/api/remove", { body: { item_id: q.id } });
       say(`Removed "${q.title}".`, "ok", {
-        undo: () => void api("/api/add", { body: { ref: `yt:${q.video_id}` } }).catch(onErr),
+        undo: () => void api("/api/undo_remove", { body: { item_id: q.id } }).catch(onErr),
       });
     } catch (e) {
       onErr(e);
@@ -34,6 +35,8 @@ export function MineView({ st, offset, onErr, say, onAdd, me, onRename }: Props)
     }
   };
   const mine = st?.queue.flatMap((q, i) => (q.mine ? [{ q, i }] : [])) ?? [];
+  const list = useRef<HTMLUListElement>(null);
+  useFlip(list, mine.map(({ q }) => q.id).join());
   const on = st?.now_playing?.mine ? st.now_playing : null;
   return (
     <>
@@ -68,9 +71,9 @@ export function MineView({ st, offset, onErr, say, onAdd, me, onRename }: Props)
         </div>
       ) : (
         <>
-          <ul className="strips">
+          <ul className="strips" ref={list}>
             {mine.map(({ q, i }) => (
-              <li key={q.id} className={`strip${q.locked ? " lit" : ""}`}>
+              <li key={q.id} data-flip={q.id} className={`strip${q.locked ? " lit" : ""}`}>
                 <span className="strip-art">
                   <Art src={q.thumbnail} />
                   <b className="strip-pos">{i + 1}</b>

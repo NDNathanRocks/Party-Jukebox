@@ -44,10 +44,11 @@ class Conductor:
         self.skip_for: str | None = None  # a skip of this (current) video id is owed: retried until it happens
         self.skip_tries = 0
         self._skip_lock = asyncio.Lock()
-        self.handed_at = 0.0
         self.last_cmd_at = 0.0
         self._pausing = False  # a Pause is on its way to the player
         self.empty_since: float | None = None  # the player says it has no song loaded (it was restarted)
+        self._left: tuple[float, float] | None = None  # when the agent went: (the song's started_at, seconds left)
+        self._voted_out = 0.0  # started_at of the song the room's votes have already been acted on for
         self.was_playing = False  # the player went away mid-song: it should be playing when it's back
         self.volume: int | None = None  # as the player reports it, or as the host last set it
         self.media: dict[str, Any] = {}  # media for the current track (lyrics, video)
@@ -125,25 +126,40 @@ class Conductor:
                 self.notify()
             if np:
                 self._heard_from_player(np.is_playing)
-            if np and self.emit:
-                await self.emit({"type": "pos", "video_id": np.track.video_id, "position": np.position,
-                                 "position_at": np.position_at, "is_playing": np.is_playing,
-                                 "server_time": self.clock()}, ("tv", "host"))
+            if np:
+                await self._emit_position(np)
         elif t == "volume":
             self.volume = max(0, min(100, int(msg.get("volume") or 0)))
             self.notify()
         elif t == "video_pairs":
             await self.on_video_pairs(msg.get("items") or [])
-        elif t == "stopped":
-            np = self.engine.now_playing
-            if np:
-                np.is_playing = False
-                self.notify()
+
+    async def _emit_position(self, np: NowPlaying) -> None:
+        if self.emit:
+            await self.emit({"type": "pos", "video_id": np.track.video_id, "position": np.position,
+                             "position_at": np.position_at, "is_playing": np.is_playing,
+                             "server_time": self.clock()}, ("tv", "host"))
 
     def player_gone(self) -> None:
         np = self.engine.now_playing
-        self.was_playing = bool(np and np.is_playing and not self.host_paused)
+        self.was_playing = bool(np and (np.is_playing or self.was_playing) and not self.host_paused)
         self.empty_since = None
+        if np and np.is_playing:  # the music stopped with it: the clock must not run on until the song seems over
+            self.engine.update_position(self.estimated_position(np), False)
+
+    def agent_gone(self) -> None:
+        """The party PC can't be reached. Most likely only the internet is down and the music plays on there, so
+        the clock runs on too; but if the PC comes back empty, the song that was on is owed the rest."""
+        np = self.engine.now_playing
+        self._left = (np.started_at, self.remaining(np)) if np else None
+        if self.handed:
+            self._release_handed()
+        self.notify()
+
+    def forget_handed(self) -> None:
+        """The song the player was given isn't wanted any more: another one gets handed over."""
+        if self.handed and not self.engine.locked_next and not self.engine.locked_filler:
+            self.handed = None
 
     def player_is_empty(self) -> None:
         self.empty_since = self.clock()
@@ -191,14 +207,14 @@ class Conductor:
             self.video_pairs[vid] = it
             if len(self.video_pairs) > 1000:
                 self.video_pairs.pop(next(iter(self.video_pairs)))
-            cached = self.media_cache.get(vid)
+            cached = self._media_for(vid)
             if new and cached and self.resolver and (cached.get("video") or {}).get("source") != "ytm_pair":
                 # Media was looked up before the pair was known: upgrade it (and the TV, if it's playing).
                 self._spawn(self._upgrade_video(vid))
 
     async def _upgrade_video(self, vid: str) -> None:
         pair = self.video_pairs.get(vid)
-        cached = self.media_cache.get(vid)
+        cached = self._media_for(vid)
         if not pair or not cached or not self.resolver:
             return
         try:
@@ -226,6 +242,9 @@ class Conductor:
             if not was and np.is_playing:
                 self._resumed_there()
             self.notify()
+            await self._emit_position(np)
+            if self.current_media() is None:  # we were restarted mid-song: a TV still needs the words and video
+                self._spawn(self._load_media(np.track))
             return
         known = self.resolver.known_track(vid) if self.resolver else None
         track = Track(
@@ -293,6 +312,17 @@ class Conductor:
             if now - self.empty_since > 3:  # it may still be loading its own last song
                 await self._start_again(np)
             return
+        if (self.skip_for == np.track.video_id and now - self.last_cmd_at > min(30, 5 * 2 ** self.fail_streak)
+                and not self._skip_lock.locked()):
+            # A skip that was asked for didn't go through (player hiccup): keep at it, a few times.
+            if self.skip_tries < 4:
+                log.info("retrying skip of %s", np.track.title)
+                try:
+                    await self.skip("retry")
+                except RuleError:
+                    pass
+                return
+            self.skip_for = None
         rem = self.remaining(np)
         if not np.is_playing:
             # Paused by someone at the PC, or the player reached the end with nothing queued.
@@ -303,17 +333,16 @@ class Conductor:
                     await self._start_something("player stopped at end")
             return
         self.stopped_since = None
-        if (self.skip_for == np.track.video_id and now - self.last_cmd_at > min(30, 5 * 2 ** self.fail_streak)
-                and not self._skip_lock.locked()):
-            # A skip the room asked for didn't go through (player hiccup): keep at it, a few times.
-            if self.skip_tries < 4:
-                log.info("retrying skip of %s", np.track.title)
-                try:
-                    await self.skip("retry")
-                except RuleError:
-                    pass
-                return
-            self.skip_for = None
+        if self._voted_out != np.started_at and self.skip_for is None and self.engine.skip_wanted():
+            # Someone left, so the votes that are in are enough now.
+            self._voted_out = np.started_at
+            try:
+                if await self.skip("vote", video_id=np.track.video_id) and self.emit:
+                    await self.emit({"type": "event", "kind": "skipped", "title": np.track.title},
+                                    ("tv", "host", "guest"))
+            except RuleError:
+                pass  # tried again above
+            return
         if np.source == "external" and self.external_since and now - self.external_since > 2:
             # Autoplay sneaking in after our song. Anything of ours wins: guests' songs, else the party playlist.
             if not self.engine.next_hints(1):
@@ -350,7 +379,10 @@ class Conductor:
 
     async def _start_again(self, np: NowPlaying) -> bool:
         """The player lost the song that was on (it was restarted): play it from the top."""
-        if np.source == "external" or self.remaining(np) <= 5:
+        left = self.remaining(np)
+        if self._left and self._left[0] == np.started_at:
+            left = max(left, self._left[1])
+        if np.source == "external" or left <= 5:
             self.engine.finish_current()
             return False
         if self.clock() - self.last_cmd_at < min(30, 4 * 2 ** self.fail_streak):
@@ -400,7 +432,6 @@ class Conductor:
                 action == "play_now" or np.started_at >= self.last_cmd_at)
             self.handed = None if started else track.video_id
             self.handed_track = track
-            self.handed_at = self.clock()
             self.last_error = ""
             self.fail_streak = 0
             self.notify()
@@ -586,7 +617,9 @@ class Conductor:
             media["lyrics"] = results[0] if not isinstance(results[0], Exception) else None
             media["video"] = results[1] if not isinstance(results[1], Exception) else None
             media["ready"] = True
-            self.media_cache[vid] = media
+            # A lookup that failed is no answer: keep it for now, but ask again next time.
+            if not any(isinstance(r, Exception) for r in results) and not (media["lyrics"] or {}).get("failed"):
+                self.media_cache[vid] = media
             if vid in self.video_pairs and (media["video"] or {}).get("source") != "ytm_pair":
                 self._spawn(self._upgrade_video(vid))  # the pair arrived while we were looking
             if len(self.media_cache) > 200:
@@ -604,6 +637,9 @@ class Conductor:
             if video:
                 return video
         return await self.resolver.find_music_video(track, self.resolver.video_hints.get(track.video_id))
+
+    def _media_for(self, vid: str) -> dict[str, Any] | None:
+        return self.media_cache.get(vid) or (self.media if self.media.get("video_id") == vid else None)
 
     def current_media(self) -> dict[str, Any] | None:
         np = self.engine.now_playing

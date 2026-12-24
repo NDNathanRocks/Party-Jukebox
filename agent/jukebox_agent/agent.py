@@ -243,6 +243,7 @@ class Agent:
     async def _stand_by(self) -> None:
         """Two agents running (started by hand and at login, say) would keep throwing each other out."""
         log.error("another agent has taken over. Close one of the two windows. This one waits in case it's needed.")
+        self.player.standby = True
         async with httpx.AsyncClient(timeout=30) as http:
             while self.replaced:
                 await asyncio.sleep(self.standby_check)
@@ -250,6 +251,7 @@ class Agent:
                     self.replaced = bool((await http.get(f"{self.server}/healthz")).json().get("agent"))
                 except (httpx.HTTPError, ValueError):
                     pass  # the server is away: the other agent has it in hand
+        self.player.standby = False
         log.info("the other agent is gone: taking over")
 
     async def _handle(self, msg: dict[str, Any]) -> None:

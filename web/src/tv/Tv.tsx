@@ -24,7 +24,7 @@ interface Floater {
   id: number;
   emoji: string;
   by: string;
-  x: number; // % across the screen
+  x: number; // vw into their lane
 }
 
 const SPOTLIGHT_MS = 5400;
@@ -68,12 +68,13 @@ export default function Tv() {
     const prev = pos.current;
     pos.current = p;
     // re-render only when play/pause or the song changes; positions are read on demand via getPos
-    if (!prev || prev.is_playing !== p.is_playing || prev.video_id !== p.video_id) setTick((x) => x + 1);
+    if (!prev || playingRef.current !== p.is_playing || prev.video_id !== p.video_id) setTick((x) => x + 1);
   }, []);
   const onMessage = useCallback((m: any) => {
     if (m.type === "reaction" && typeof m.emoji === "string") {
-      const f: Floater = { id: Date.now() + Math.random(), emoji: m.emoji, by: String(m.by ?? ""), x: 8 + Math.random() * 60 };
-      setFloaters((list) => [...list.slice(-(MAX_FLOATERS - 1)), f]);
+      const f: Floater = { id: Date.now() + Math.random(), emoji: m.emoji, by: String(m.by ?? ""), x: 0 };
+      // two columns, taking turns: two that arrive together don't cover each other
+      setFloaters((list) => [...list.slice(-(MAX_FLOATERS - 1)), { ...f, x: list[list.length - 1]?.x ? 0 : 6.4 }]);
       setTimeout(() => setFloaters((list) => list.filter((x) => x.id !== f.id)), 4200);
     } else if (m.type === "resync") {
       smooth.current.vid = null; // next clock read snaps to the latest reported position
@@ -116,13 +117,17 @@ export default function Tv() {
   offsetRef.current = live.offset;
   const npRef = useRef(np);
   npRef.current = np;
-  const rawPos = useCallback(() => {
+  // The state and the position messages both say where the song is and whether it plays: the newer one is right.
+  // (After a dropped connection an old "paused" would otherwise stay for the rest of the song.)
+  const latest = useCallback(() => {
     const n = npRef.current;
-    if (!n) return 0;
-    const p = pos.current && pos.current.video_id === n.video_id && pos.current.position_at >= n.position_at ? pos.current : n;
-    return estPosition(p, offsetRef.current);
+    return n && pos.current && pos.current.video_id === n.video_id && pos.current.position_at >= n.position_at ? pos.current : n;
   }, []);
-  const playing = !!(np && (pos.current?.video_id === np.video_id ? pos.current.is_playing : np.is_playing));
+  const rawPos = useCallback(() => {
+    const p = latest();
+    return p ? estPosition(p, offsetRef.current) : 0;
+  }, [latest]);
+  const playing = !!latest()?.is_playing;
   const playingRef = useRef(playing);
   playingRef.current = playing;
 
@@ -250,7 +255,7 @@ export default function Tv() {
 
       <div className="tv-floaters" aria-hidden>
         {floaters.map((f) => (
-          <div key={f.id} className="tv-floater" style={{ left: `${f.x}%` }}>
+          <div key={f.id} className="tv-floater" style={{ left: `calc(var(--lane) + ${f.x}vw)` }}>
             <span className="tv-floater-emoji">{f.emoji}</span>
             {f.by && <span className="tv-floater-by">{f.by}</span>}
           </div>

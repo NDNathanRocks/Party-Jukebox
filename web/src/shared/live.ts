@@ -62,6 +62,11 @@ export function useLive(opts: LiveOptions): Live {
     let pushes = 0;
     const offsets: number[] = [];
 
+    // A server that has just restarted knows nothing until the party PC brings the backup, a second or so later.
+    // Until then the party as we last saw it is truer than an empty one.
+    const take = (st: PartyState) =>
+      setState((was) => (st.restoring && was && (was.queue.length || was.now_playing) ? { ...was, me: st.me, player: st.player } : st));
+
     const poll = async () => {
       if (role !== "guest") return;
       try {
@@ -69,7 +74,7 @@ export function useLive(opts: LiveOptions): Live {
         const st = await api<PartyState>("/api/state");
         if (closed || pushes !== before) return; // the socket was quicker, and knows more
         gotState = true;
-        setState(st);
+        take(st);
         setStruggling(false);
       } catch {
         /* keep last state */
@@ -114,7 +119,7 @@ export function useLive(opts: LiveOptions): Live {
           pushes++;
           setConnected(true);
           setStruggling(false);
-          setState(m.state);
+          take(m.state);
         } else if (m.type === "event") cbs.current.onEvent?.(m);
         else if (m.type === "pos") cbs.current.onPos?.(m);
         else if (m.type === "media") cbs.current.onMedia?.(m.media);

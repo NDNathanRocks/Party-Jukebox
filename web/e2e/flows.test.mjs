@@ -239,7 +239,7 @@ test("clearing the box wins over an answer still on its way", async () => {
   await nia.waitForTimeout(600);
   await nia.getByRole("button", { name: "Clear" }).click();
   await nia.waitForTimeout(1200);
-  assert.equal(await nia.locator(".strip").count(), 0);
+  assert.equal(await nia.locator(".strip:not(.g-ideas .strip)").count(), 0);
   await nia.getByRole("heading", { name: "Three ways to add music" }).waitFor();
 });
 
@@ -296,6 +296,60 @@ test("your own song starting is a moment on your phone too", async () => {
   }
   assert.equal(await card.count(), 1);
   await vic.locator(".g-np", { hasText: "Your pick" }).waitFor();
+});
+
+test("a server restart never looks like an empty party", async () => {
+  const [wes, tv] = await Promise.all([party.guest("Wes"), party.open("/tv", { width: 1920, height: 1080 })]);
+  await tv.locator(".tv-np").waitFor();
+  for (const p of [wes, tv])
+    await p.evaluate(() => {
+      window.saw = [];
+      new MutationObserver(() => {
+        const t = document.body.innerText;
+        for (const x of ["The queue is empty", "Nothing playing yet", "Scan the code to start"]) if (t.includes(x)) window.saw.push(x);
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+  await party.do("restart");
+  await wes.getByText(/Your songs are safe/).waitFor({ state: "detached" });
+  await wes.waitForTimeout(6000);
+  assert.deepEqual([await wes.evaluate(() => window.saw), await tv.evaluate(() => window.saw)], [[], []]);
+});
+
+test("Undo puts a song back where it was, votes and all", async () => {
+  const [xia, yan] = await Promise.all([party.guest("Xia"), party.guest("Yan")]);
+  await xia.getByRole("button", { name: "Add a song" }).click();
+  await xia.getByRole("searchbox").fill("murder");
+  await xia.getByRole("button", { name: /^Add Murder On The Dancefloor by/ }).click();
+  const theirs = yan.locator(".strip", { hasText: "Murder On The Dancefloor" });
+  await theirs.waitFor();
+  const place = async () => (await titles(yan)).indexOf("Murder On The Dancefloor");
+  const unvoted = await place();
+  await theirs.getByRole("button", { name: /Vote up/ }).click();
+  await until("the vote to move it up", async () => (await place()) < unvoted);
+  const was = await titles(yan);
+  await xia.getByRole("button", { name: /^My songs/ }).click();
+  await xia.getByRole("button", { name: "Remove Murder On The Dancefloor" }).click();
+  await theirs.waitFor({ state: "detached" });
+  await xia.getByRole("button", { name: "Undo" }).click();
+  await theirs.waitFor();
+  assert.deepEqual(await titles(yan), was);
+  assert.equal((await theirs.locator(".key.up").innerText()).trim(), "1");
+});
+
+test("a guest without an idea gets some, and one the host has paused isn't invited to add", async () => {
+  const zed = await party.guest("Zed");
+  await zed.getByRole("button", { name: "Add a song" }).click();
+  const idea = zed.locator(".g-ideas .strip").first();
+  const song = await idea.locator(".strip-title").innerText();
+  await idea.getByRole("button").click();
+  await zed.locator(".strip.fresh", { hasText: song }).waitFor();
+  const { guest_id } = await zed.evaluate(() => JSON.parse(localStorage.getItem("jukebox.guest")));
+  await hostPost("/api/host/guest", { guest_id, action: "mute" });
+  await zed.getByRole("button", { name: "Add a song" }).click();
+  await zed.getByRole("searchbox").fill("a");
+  await zed.locator(".g-hint", { hasText: "The host has paused your requests" }).waitFor();
+  await zed.locator(".key.add").first().waitFor();
+  assert.equal(await zed.locator(".key.add:enabled").count(), 0);
 });
 
 test("no page threw an error or was blocked by the security policy", () => assert.deepEqual(party.problems, []));

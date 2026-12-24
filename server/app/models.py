@@ -48,6 +48,7 @@ class QueueItem:
     up: set[str] = field(default_factory=set)
     down: set[str] = field(default_factory=set)
     pinned_at: float | None = None  # host "move to top"
+    next_at: float | None = None  # it had been given to the player and came back: it is still next
 
     @property
     def score(self) -> int:
@@ -62,6 +63,7 @@ class QueueItem:
             "up": sorted(self.up),
             "down": sorted(self.down),
             "pinned_at": self.pinned_at,
+            "next_at": self.next_at,
         }
 
     @classmethod
@@ -74,6 +76,7 @@ class QueueItem:
             up=set(d.get("up", [])),
             down=set(d.get("down", [])),
             pinned_at=d.get("pinned_at"),
+            next_at=d.get("next_at"),
         )
 
 

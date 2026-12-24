@@ -66,6 +66,17 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B39 | P3 | `main.py`, `agent.py` | A restarted agent didn't know the next songs until something changed; a song starting during its hello was lost | Told at once; nothing is sent past the hello | fixed |
 | B40 | P3 | `conductor.py` | Pause pressed during a skip was undone | Paused again once the song has started | fixed |
 | B41 | P3 | several | "undefined plays next" on the host page; fast taps on the timing buttons got lost; a Spotify playlist stopped filling after a restart; an empty search answer was kept for an hour | The title is sent; taps add up; it carries on; kept for 20 s | fixed |
+| B42 | P2 | `Tv.tsx`, `conductor.py` | After a dropped connection the TV could stay on "Paused" (or run on) for the rest of the song: an old position message beat a newer state | The newer of the two decides, for position and play state alike; a reconnect sends the position at once | fixed |
+| B43 | P2 | `engine.py` | With votes, the order shown wasn't always the order played (172 of 500 random parties) | One rule for every place: a song may follow another by the same person only with more votes than that one had. Tested on 300 random parties | fixed |
+| B44 | P3 | `conductor.py`, `lrclib.py`, `resolver.py` | A failed lyrics or video lookup was remembered as "there is none"; a TV opened after a restart had no lyrics | Only real answers are kept; loaded again when missing | fixed |
+| B45 | P3 | `conductor.py` | Skip votes that became enough because people left did nothing ("2 of 2"); a skip that failed while paused was never tried again | Checked every tick; the owed skip comes first | fixed |
+| B46 | P3 | `conductor.py` | A song was lost if Pear or the party PC was away longer than the rest of it | The clock stops with the player; what was left is remembered | fixed |
+| B47 | P3 | `engine.py`, `conductor.py` | A banned guest's song still played if it was next | Taken out, and another one is handed over | fixed |
+| B48 | P3 | `engine.py` | A song that came back from the player was marked "moved up by the host", or lost its place | "Was next" is a mark of its own | fixed |
+| B49 | P3 | `resolver.py` | With the party PC connected, a short result list was never filled with videos | It is, both ways | fixed |
+| B50 | P3 | `Guest.tsx`, `Host.tsx` | Nobody told a guest that their song couldn't be played; an announcement they had closed stayed hidden when shown again | A message on their phone and the host's; the closed mark goes with the announcement | fixed |
+| B51 | P3 | agent | A second agent on standby still trimmed Pear's queue | It leaves the queue alone | fixed |
+| B52 | P3 | server | Dead code: `RefBody`, `handed_at`, two `Client` fields, the `stopped` message, the host action `auto` | Removed | fixed |
 | S12 | P2 | `main.py` | Changing the host PIN signed nobody out for up to 3 days | The PIN is part of the login's signature | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |
@@ -102,6 +113,12 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | U22 | P2 | guest | Your own song starting was a plain message | The record flies from the queue into the header, and a lit card with the record says it's on | fixed |
 | U23 | P3 | guest | The "Added" message covered the new song; a short screen left no room for results; My songs said "none" while yours played; Remove couldn't be undone | Room to scroll; no reactions while searching; "Playing now"; Undo | fixed |
 | U24 | P3 | TV, host | The TV announcement was small; the host's volume was unknown until set | Twice the size; the player reports its volume | fixed |
+| U25 | P2 | guest, TV | A server restart looked like an empty party for a moment, and announced your song again | The server says it is waiting for the backup; screens keep what they had | fixed |
+| U26 | P2 | `Add.tsx` | A guest the host had paused was still invited to add songs | The line says so and the buttons are off, like at the song limit | fixed |
+| U27 | P2 | guest | Undo put a song back at the end of the queue | Back in its place, with its votes | fixed |
+| U28 | P2 | `tv.css` | Reactions covered the lyrics and the queue; lyrics ran into the cover | Two columns in the free lane; the lyrics stop above the song | fixed |
+| U29 | P2 | host | Pause and Skip looked usable with the player offline, and scrolled away on a desktop; no progress bar or covers | Off while offline, always in view, bar and covers added | fixed |
+| U30 | P3 | all | Join button below the fold on a phone held sideways; small QR code; "Video only" empty without a video; record off centre on empty screens; a two-line title moved the list; a removed song vanished; three messages for one lost connection | Fixed one by one | fixed |
 
 S01 still needs the owner: set a new `HOST_PIN` on Render.
 
@@ -110,6 +127,8 @@ S01 still needs the owner: set a new `HOST_PIN` on Render.
 1. **Plays on through a long internet outage.** The agent used to know only the next song; it now holds the next dozen in order and reports what it played, so nothing repeats. Justified: "the music never stops" is the app's main promise, and home internet is its weakest link.
 
 2. **The record moment on the TV.** When a guest's song starts, their record fills the screen with "Ana's pick" for five seconds. Justified: hearing your own song come on is the payoff of the whole app, and it used to be a small banner.
+
+3. **Songs to tap on "Add a song".** Six from the party playlist, for a guest who has nothing in mind yet. Justified: two reviewers in a row found the first real task of a new guest opening on a page of instructions.
 
 ## Decisions
 
@@ -124,3 +143,4 @@ S01 still needs the owner: set a new `HOST_PIN` on Render.
 - `/verify` isn't installed: the browser tests in `web/e2e` and the demo party do that job.
 - Accepted (P3): someone who changes the song by hand in Pear right after one of ours sees it replaced after two seconds; it can't be told from YouTube's autoplay. An abandoned search still finishes on the server.
 - Impeccable's PRODUCT.md answers were inferred from the repo, as asked.
+- With the party PC out of reach, the TV's clock and lyrics run on: in a real internet outage the music does too, and stopping the words mid-song would be wrong more often than right. If only Pear is gone, they stop.

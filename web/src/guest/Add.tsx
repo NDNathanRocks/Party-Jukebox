@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ApiError, api } from "../shared/api";
 import { IconCheck, IconClose, IconPlus } from "../shared/icons";
 import { LINK_RE, fmtTime, plural } from "../shared/logic";
@@ -15,6 +15,7 @@ type Found =
 
 interface Props {
   st: PartyState | null;
+  connected: boolean;
   say: Say;
   onErr: (e: unknown) => void;
   onAdded: (itemId?: string) => void;
@@ -22,7 +23,7 @@ interface Props {
   kept: RefObject<string>;
 }
 
-export function AddView({ st, say, onErr, onAdded, kept }: Props) {
+export function AddView({ st, connected, say, onErr, onAdded, kept }: Props) {
   // A link shared from another app (Android share target). It's kept until it has been looked up: with no
   // connection this view can go away and come back.
   const [shared] = useState(() => session.get("jukebox.shared") ?? "");
@@ -34,7 +35,9 @@ export function AddView({ st, say, onErr, onAdded, kept }: Props) {
   const [clip, setClip] = useState<string | null>(null);
   const [again, setAgain] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const left = Math.max(0, (st?.rules.max_waiting_per_guest ?? 5) - (st?.me?.waiting ?? 0));
+  // The host said not now: say so, instead of offering buttons that only fail.
+  const shut = st?.me?.banned || st?.me?.muted ? "The host has paused your requests" : st?.rules.adds_paused ? "Requests are paused for a moment" : "";
+  const left = shut ? 0 : Math.max(0, (st?.rules.max_waiting_per_guest ?? 5) - (st?.me?.waiting ?? 0));
 
   // Search as people type; look links up at once. Whatever was asked before is cancelled, so a late answer can
   // never replace a newer one or fill a box that has been cleared.
@@ -78,6 +81,11 @@ export function AddView({ st, say, onErr, onAdded, kept }: Props) {
       ctl.abort();
     };
   }, [q, shared, again, onErr, kept]);
+
+  // Back online: look again without being asked.
+  useEffect(() => {
+    if (connected && failed) setAgain((n) => n + 1);
+  }, [connected]); // eslint-disable-line react/exhaustive-deps
 
   // If clipboard access is already granted (Android), offer a copied link without a tap.
   useEffect(() => {
@@ -175,18 +183,23 @@ export function AddView({ st, say, onErr, onAdded, kept }: Props) {
       )}
 
       <p className="g-hint">
-        {left > 0 ? `You can add ${left} more ${left === 1 ? "song" : "songs"}` : "You've hit your limit. Once one of yours plays, add another"}
-        {st ? `, up to ${st.rules.max_song_minutes} min each.` : "."}
+        {shut || (left > 0 ? `You can add ${left} more ${left === 1 ? "song" : "songs"}` : "You've hit your limit. Once one of yours plays, add another")}
+        {st && !shut ? `, up to ${st.rules.max_song_minutes} min each.` : "."}
       </p>
 
       <div className={busy && res ? "g-stale" : undefined} aria-busy={busy}>
         {busy && !res && <StripSkeletons n={4} />}
-        {!q && !busy && <AddHelp />}
+        {!q && !busy && (
+          <>
+            <Ideas row={row} />
+            <AddHelp />
+          </>
+        )}
 
         {failed && (
           <div className="g-empty" role="alert">
             <h2>That search didn't go through</h2>
-            <p>{failed}</p>
+            <p>{connected ? failed : "We'll look again as soon as you're back."}</p>
             <button className="btn" onClick={() => setAgain((n) => n + 1)}>
               Search again
             </button>
@@ -226,6 +239,25 @@ export function AddView({ st, say, onErr, onAdded, kept }: Props) {
         )}
       </div>
     </div>
+  );
+}
+
+/** Songs to tap for someone who has nothing in mind yet: from the party's own playlist. */
+function Ideas({ row }: { row: (t: TrackLite, i: number) => ReactNode }) {
+  const [songs, setSongs] = useState<TrackLite[]>([]);
+  useEffect(() => {
+    const ctl = new AbortController();
+    api<{ results: TrackLite[] }>("/api/ideas", { signal: ctl.signal })
+      .then((d) => setSongs(d.results))
+      .catch(() => {}); // a nicety: without it there's still the search
+    return () => ctl.abort();
+  }, []);
+  if (!songs.length) return null;
+  return (
+    <section className="g-ideas">
+      <h2 className="g-h2">Nothing in mind? Tap one of these</h2>
+      <ul className="strips">{songs.map(row)}</ul>
+    </section>
   );
 }
 

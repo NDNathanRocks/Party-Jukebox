@@ -108,6 +108,8 @@ export interface PartyState {
   active_guests: number;
   fallback: { show: boolean; url: string };
   announcement: string;
+  /** the server has just restarted and is waiting for the party's backup */
+  restoring?: boolean;
   filler_name: string;
   recent?: RecentSong[];
   player: PlayerStatus;

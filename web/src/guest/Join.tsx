@@ -12,7 +12,7 @@ export function Join({ onJoined }: { onJoined: (g: GuestIdentity) => void }) {
     e.preventDefault();
     if (busy) return;
     if (!name.trim()) {
-      setErr("Write your name first, so people know whose song it is.");
+      setErr("Write your name first.");
       input.current?.focus();
       return;
     }

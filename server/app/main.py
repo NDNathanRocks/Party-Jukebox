@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import random
 import re
 import time
 from pathlib import Path
@@ -41,10 +42,6 @@ class JoinBody(BaseModel):
 
 class TextBody(BaseModel):
     text: str = Field(max_length=2000)
-
-
-class RefBody(BaseModel):
-    ref: str = Field(max_length=80)
 
 
 class AddBody(BaseModel):
@@ -131,6 +128,10 @@ class AnnounceBody(BaseModel):
     text: str = Field(max_length=140)
 
 
+RESTORE_WAIT = 25.0  # seconds after a start in which the party PC should be back
+IDEAS = 6  # songs offered to a guest who has nothing in mind yet
+
+
 # ----------------------------------------------------------------- app factory
 class Party:
     """Everything that makes up one running party. Created per app (tests make many)."""
@@ -177,6 +178,12 @@ class Party:
 
         api = SpotifyWebAPI(cfg.spotify_client_id, cfg.spotify_client_secret) if cfg.spotify_client_id else None
         return YTMusicCatalog(), SpotifyChain(api, SpotifyEmbed())
+
+    @property
+    def restoring(self) -> bool:
+        """Just restarted, and the party PC hasn't brought the backup yet: we know nothing, which isn't the same
+        as an empty party."""
+        return not self.had_agent and time.time() - self.booted_at < RESTORE_WAIT
 
     async def start(self) -> None:
         self.hub.start()
@@ -262,12 +269,14 @@ class Party:
         e = self.engine
         if c.role == "guest":
             st = e.public_state(viewer=c.guest_id)
+            st["restoring"] = self.restoring
             g = e.guests.get(c.guest_id or "")
             st["me"] = ({"name": g.name, "muted": g.muted, "banned": g.banned,
                          "waiting": len(e.waiting_for(g.id))} if g else None)
             st["player"] = {"online": self.conductor.ready, "host_paused": self.conductor.host_paused}
             return st
         st = e.public_state(host=c.role == "host")
+        st["restoring"] = self.restoring
         st["player"] = self.conductor.status()
         st["media"] = self.conductor.current_media()
         if c.role == "host":
@@ -398,6 +407,17 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
                              "too_long": bool(t.duration and t.duration > E.rules.max_song_seconds)}
                             for t in res]}
 
+    @app.get("/api/ideas")
+    async def ideas(request: Request, x_guest_id: str | None = Header(default=None)):
+        """A few songs from the party playlist, to tap before anything has been typed."""
+        gid = guest(request, x_guest_id)
+        limit(request, "search", gid)
+        out: list[dict[str, Any]] = []
+        for t in random.sample(E.filler.tracks, min(len(E.filler.tracks), IDEAS * 4)):
+            if t.duration and t.duration <= E.rules.max_song_seconds and not E.search_dupe_hint(t.video_id, t.title, t.artist):
+                out.append({**t.to_dict(), "ref": f"yt:{t.video_id}", "status": None, "too_long": False})
+        return {"results": out[:IDEAS]}
+
     @app.post("/api/resolve")
     async def resolve(body: TextBody, request: Request, x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
@@ -488,6 +508,14 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         party.hub.notify()
         return {"ok": True}
 
+    @app.post("/api/undo_remove")
+    async def undo_remove(body: ItemBody, request: Request, x_guest_id: str | None = Header(default=None)):
+        gid = guest(request, x_guest_id)
+        limit(request, "vote", gid)
+        E.undo_remove(body.item_id, gid)
+        party.hub.notify()
+        return {"ok": True}
+
     @app.post("/api/skip")
     async def skip(body: SkipBody, request: Request, x_guest_id: str | None = Header(default=None)):
         gid = guest(request, x_guest_id)
@@ -560,8 +588,6 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             await party.conductor.player_cmd("volume", volume=max(0, min(100, int(body.value))))
         elif a == "seek" and body.value is not None:
             await party.conductor.player_cmd("seek", seconds=max(0.0, float(body.value)))
-        elif a == "auto":
-            party.conductor.resume_auto()
         else:
             raise HTTPException(400, {"code": "bad_action", "message": "Unknown action"})
         party.hub.notify()
@@ -597,6 +623,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             raise HTTPException(400, {"code": "bad_action", "message": "Unknown action"})
         field_, val = acts[body.action]
         (E.set_muted if field_ == "muted" else E.set_banned)(body.guest_id, val)
+        party.conductor.forget_handed()
         party.hub.notify()
         return {"ok": True}
 
@@ -781,11 +808,9 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             log.exception("agent ws error")
         finally:
             party.link.detach(ws)
-            if not party.link.connected and party.conductor.handed:  # a newer agent may have taken over already
-                party.conductor.handed = None
-                E.release_locked()
+            if not party.link.connected:  # a newer agent may have taken over already
+                party.conductor.agent_gone()
             log.info("agent disconnected")
-            party.hub.notify()
 
     # -------------------------------------------------------------- static
     static = Path(cfg.static_dir)
