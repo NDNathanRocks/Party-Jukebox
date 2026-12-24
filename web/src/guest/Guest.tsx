@@ -63,6 +63,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
     // sent just before the song leaves the queue, so it can still be found there
     if (e.kind === "unavailable" && st?.queue.some((q) => q.mine && q.title === e.title))
       say(`"${e.title}" can't be played here, so it was taken out. Try another version.`, "warn");
+    if (e.kind === "skipped") say(`The room voted to skip "${e.title}".`);
   };
 
   // The announcement is down: the next one shows again, even if it says the same.
@@ -139,10 +140,13 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
 
   // The entrance plays once: left on, it would start over every time the row moves down the list.
   const settled = useCallback(() => setFresh(null), []);
+  const seenLanding = useRef(false);
   const added = (id?: string) => {
     setFresh(id ?? null);
     setTimeout(settled, 5000); // if it never came into view
-    if (!wide) go("queue");
+    // The first time, show where it went. After that people are choosing songs: let them.
+    if (!wide && !seenLanding.current) go("queue");
+    seenLanding.current = true;
   };
   const go = (t: Tab) => {
     if (t === tab) return window.scrollTo({ top: 0, behavior: "smooth" });

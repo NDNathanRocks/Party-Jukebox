@@ -57,16 +57,3 @@ def similarity(a: str, b: str) -> float:
 def song_key(title: str, artist: str) -> str:
     """Key that identifies 'the same song' across different video ids."""
     return f"{core_title(title)}|{primary_artist(artist)}"
-
-
-CHRISTMAS_WORDS = re.compile(
-    r"christmas|xmas|santa|sleigh|snow|jingle|mistletoe|reindeer|rudolph|noel|navidad|"
-    r"holiday|winter wonderland|silent night|feliz|frosty|let it snow|carol|december|"
-    r"deck the halls|chestnuts|white christmas|elf|nutcracker|yule|bells|hallelujah",
-    re.I,
-)
-
-
-@lru_cache(maxsize=8192)
-def looks_christmassy(title: str, album: str | None = None) -> bool:
-    return bool(CHRISTMAS_WORDS.search(title or "") or CHRISTMAS_WORDS.search(album or ""))

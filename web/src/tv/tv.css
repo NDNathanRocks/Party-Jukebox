@@ -278,6 +278,11 @@
 .tv-qr-card.big .tv-qr-text span {
   font-size: 2.6vh;
 }
+.tv-next h2 small {
+  float: right;
+  font: 600 2.2vh/3.3vh var(--sans);
+  color: var(--sage);
+}
 .tv-next h2 {
   margin: 0 0 1.1vh;
   font: 400 3vh/1.1 var(--serif);
@@ -377,6 +382,14 @@
   background: var(--gold);
   color: var(--ink);
   font-size: 2.2vh;
+}
+.tv-np-skip {
+  padding: 0.1vh 1.2vh;
+  border-radius: 0.4vh;
+  background: var(--red);
+  color: #fff;
+  font-size: 2.2vh;
+  font-weight: 700;
 }
 .tv-np-progress {
   display: flex;
@@ -732,6 +745,10 @@
   inset: 0;
   pointer-events: none;
   overflow: hidden;
+  z-index: 25; /* over the record moment too: that's when people cheer */
+}
+.tv-floater.beside {
+  --lane: 86.2vw !important; /* next to the name card */
 }
 .tv-floater {
   /* up the free lane between the words and the queue, never over what people are reading */
@@ -740,13 +757,40 @@
   position: absolute;
   bottom: 27vh;
   display: grid;
+  grid-template-columns: 100%;
   justify-items: center;
   will-change: transform, opacity;
-  animation: float-up 4.2s ease-out forwards;
+  animation: float-up 4.2s linear both;
 }
 .tv-floater-emoji {
+  position: relative;
   font-size: 7vh;
   line-height: 1;
+  transition: scale 260ms var(--ease);
+}
+.tv-floater-emoji b {
+  position: absolute;
+  right: -1.2vh;
+  top: -0.8vh;
+  padding: 0 0.7vh;
+  font: 800 2.4vh/1.35 var(--sans);
+  border-radius: 0.4vh;
+  background: var(--gold);
+  color: var(--ink);
+  animation: count-in 260ms var(--ease);
+}
+@keyframes count-in {
+  from {
+    transform: scale(1.5);
+  }
+}
+/* three people or more: the room agrees, and it shows */
+.tv-floater.room::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -3vh -2vh 0;
+  background: radial-gradient(closest-side, rgba(242, 193, 78, 0.5), transparent);
 }
 .tv-floater-by {
   margin-top: 0.4vh;
@@ -757,9 +801,13 @@
   padding: 0.2vh 1vh;
   border-radius: 0.4vh;
   max-width: 100%;
+  display: flex;
+  gap: 0.5vh;
+  white-space: nowrap;
+}
+.tv-floater-by span {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 @keyframes float-up {
   0% {
@@ -781,6 +829,9 @@
   .tv-floater {
     animation: none !important;
     bottom: 40vh;
+  }
+  .tv-floater:nth-last-child(n + 3) {
+    display: none; /* standing still, only two fit */
   }
   .tv-spot-back,
   .tv-spot .record,

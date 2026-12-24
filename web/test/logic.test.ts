@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LINK_RE, addToCard, etaLabel, etaMinutes, fmtTime, names, plural, positionAt, settleVotes, whyHere } from "../src/shared/logic.ts";
+import { BURST_MS, LINK_RE, addReaction, addToCard, etaLabel, etaMinutes, fmtTime, leftOut, names, type Burst, plural, positionAt, settleVotes, whyHere } from "../src/shared/logic.ts";
 
 test("times read like a player's", () => {
   assert.equal(fmtTime(65.9), "1:05");
@@ -65,4 +65,26 @@ test("a song that isn't where its votes would put it says why", () => {
   assert.equal(whyHere(queue, 5), "");
   const moved = [q("Ben", 0, { pinned: true }), q("Ana", 3)];
   assert.deepEqual([whyHere(moved, 0), whyHere(moved, 1)], ["moved up by the host", ""]);
+});
+
+test("a room full of reactions never piles up", () => {
+  let list: Burst[] = [];
+  const people = ["Ana", "Ben", "Cleo", "Dan"];
+  for (let i = 0; i < 40; i++) list = addReaction(list, ["a", "b", "c", "d", "e", "f"][i % 6], people[i % 4], 1000 + i * 25);
+  assert.equal(list.reduce((n, b) => n + b.n, 0), 40); // every tap counts
+  assert.equal(list.length, 6);
+  for (const col of [0, 1]) {
+    const starts = list.filter((b) => b.col === col).map((b) => b.start);
+    for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 950);
+  }
+  assert.deepEqual(addReaction(list, "a", "Ana", 1000 + BURST_MS * 3).map((b) => b.n), [1]); // the old ones are gone
+  const later = addReaction(addReaction([], "a", "Ana", 0), "a", "Ana", 3000);
+  assert.deepEqual(later.map((b) => b.n), [1, 1]); // too far up to join
+});
+
+test("every song left out is named, with the reason", () => {
+  assert.equal(
+    leftOut([{ title: "Feliz Navidad", code: "duplicate_queued" }, { title: "Last Christmas", code: "duplicate_recent" }, { title: "X" }]),
+    "Left out: Feliz Navidad (already in the queue), Last Christmas (played not long ago), X (couldn't be added).",
+  );
 });

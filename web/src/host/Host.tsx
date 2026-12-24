@@ -37,7 +37,10 @@ function Panel({ token, out }: { token: string; out: (why?: string) => void }) {
     role: "host",
     token,
     onRefused: () => out(EXPIRED),
-    onEvent: (e) => e.kind === "unavailable" && setMsg({ text: `"${e.title}" can't be played here, so it was taken out`, bad: true }),
+    onEvent: (e) => {
+      if (e.kind === "unavailable") setMsg({ text: `"${e.title}" can't be played here, so it was taken out`, bad: true });
+      if (e.kind === "skipped") setMsg({ text: `The room voted to skip "${e.title}"` });
+    },
   });
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
   const [tab, setTab] = useState<Tab>("music");
@@ -106,8 +109,8 @@ function Panel({ token, out }: { token: string; out: (why?: string) => void }) {
               "tv",
               <>
                 <TvPanel st={st} call={call} />
-                <TvSettings st={st} call={call} />
                 <Announce st={st} call={call} />
+                <TvSettings st={st} call={call} />
                 <Fallback st={st} call={call} />
               </>,
             )}

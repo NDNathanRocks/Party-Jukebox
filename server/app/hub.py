@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
@@ -68,10 +69,13 @@ class Hub:
             await self._dirty.wait()
             await asyncio.sleep(0.12)  # coalesce bursts (votes!)
             self._dirty.clear()
+            began = time.perf_counter()
             try:
                 await self.push_state()
             except Exception:  # noqa: BLE001
                 log.exception("state push failed")
+            # A full house on Render's small CPU: leave most of it for votes and searches, however fast news comes.
+            await asyncio.sleep(min(2.0, 4 * (time.perf_counter() - began)))
 
     async def push_state(self, only: Iterable[Client] | None = None) -> None:
         cache: dict[tuple[str, str | None], str] = {}

@@ -38,6 +38,10 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.g-np-title.long {
+  font-size: var(--t-md);
+  line-height: 1.1;
+}
 .g-np-sub,
 .g-by {
   margin-top: 1px;
@@ -221,7 +225,7 @@
 }
 @keyframes g-view {
   from {
-    opacity: 0;
+    opacity: 0.3; /* never an empty page in between */
     transform: translateY(8px);
   }
 }
@@ -528,6 +532,11 @@
   z-index: 30;
   inset: auto 12px calc(84px + env(safe-area-inset-bottom));
   pointer-events: none;
+}
+@media (max-width: 1199px) {
+  .g-app:has(.g-sticky) .g-notices {
+    bottom: calc(160px + env(safe-area-inset-bottom)); /* above the button it is about */
+  }
 }
 .g-notice {
   width: fit-content;

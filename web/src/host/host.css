@@ -479,3 +479,9 @@
     box-shadow: 0 0 0 var(--s-2) var(--evergreen);
   }
 }
+@media (max-width: 480px) {
+  .h-text span {
+    white-space: normal; /* who, votes and artist need the second line here */
+    line-height: 1.3;
+  }
+}

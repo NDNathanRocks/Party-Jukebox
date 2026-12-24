@@ -266,6 +266,10 @@ class Conductor:
             missed = self.handed_track
             log.warning("handed %s but the player started %s", self.handed, vid)
             self.handed = None
+        # A song that comes on in the middle of one of ours, when nobody skipped and nothing was sent, was started
+        # by hand at the PC. (In its first seconds it's more likely ours failed and the player moved on.)
+        by_hand = bool(np and not missed and not self.skip_for and not self._busy.locked()
+                       and self.remaining(np) > 10 and self.estimated_position(np) > 3)
         self.skip_for, self.skip_tries = None, 0
         prev_source = np.source if np else None
         np = self.engine.track_started(track)
@@ -278,7 +282,7 @@ class Conductor:
         # a song the host starts by hand in Pear is left to finish.
         # (or autoplay that came in while we were already replacing autoplay)
         self.external_since = (self.clock() if np.source == "external"
-                               and (prev_source in ("guest", "filler") or missed or self.external_since)
+                               and (prev_source in ("guest", "filler") and not by_hand or missed or self.external_since)
                                else None)
         self.notify()
         if missed:
@@ -329,7 +333,7 @@ class Conductor:
             at_end = np.track.duration and np.position >= np.track.duration - 2
             if at_end:
                 self.stopped_since = self.stopped_since or now
-                if now - self.stopped_since > 2:
+                if now - self.stopped_since > (5 if self.handed else 2):  # (it has its next song: let it load)
                     await self._start_something("player stopped at end")
             return
         self.stopped_since = None
@@ -684,10 +688,21 @@ class Conductor:
 
     async def _match_filler(self, items: list[dict[str, Any]], url: str) -> None:
         assert self.resolver
+        wait = 20.0
+        while items:
+            items = await self._match_some(items, url)
+            if items:  # search was down: these are still wanted
+                log.info("%d playlist songs couldn't be looked up; trying again in %.0f s", len(items), wait)
+                await asyncio.sleep(wait)
+                wait = min(wait * 2, 300)
+
+    async def _match_some(self, items: list[dict[str, Any]], url: str) -> list[dict[str, Any]]:
+        """Returns the songs whose lookup failed (which isn't the same as finding nothing)."""
+        assert self.resolver
+        failed: list[dict[str, Any]] = []
         for i in items:
             if self.engine.filler.source_url != url:
-                return  # another playlist took over (the host's choice, or a restored backup)
-            self.engine.filler.pending = [p for p in self.engine.filler.pending if p != i]
+                return []  # another playlist took over (the host's choice, or a restored backup)
             try:
                 src = SourceTrack(title=i["title"], artists=[a.strip() for a in i["artist"].split(",")],
                                   duration=i.get("duration") or 0, source_id=i["ref"][3:])
@@ -699,7 +714,15 @@ class Conductor:
                     self.engine._changed()
             except asyncio.CancelledError:
                 raise
+            except LookupError_:
+                failed.append(i)
+                await asyncio.sleep(0.3)
+                continue
             except Exception as e:  # noqa: BLE001
                 log.info("filler match failed for %s: %r", i.get("title"), e)
+            f = self.engine.filler
+            if f.source_url == url:
+                f.pending = [p for p in f.pending if p != i]
             await asyncio.sleep(0.3)  # be gentle with the catalogue
         log.info("filler ready: %d tracks", len(self.engine.filler.tracks))
+        return failed

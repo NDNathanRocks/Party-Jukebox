@@ -63,6 +63,45 @@ export function names(who: string[]): string {
   return `${who[0]} and ${who.length - 1} others`;
 }
 
+/** Reactions on the TV. The same emoji from several people becomes one that grows and counts; different ones take
+ * turns in two columns, far enough apart that none covers another, however hard the room taps. */
+export interface Burst {
+  id: number;
+  emoji: string;
+  who: string[];
+  n: number;
+  col: 0 | 1;
+  /** when it takes off (ms): later than now if its column is busy */
+  start: number;
+}
+export const BURST_MS = 4200;
+const JOIN_MS = 1600; // later than this it's too far up to join
+const GAP_MS = 950;
+const BURSTS_MAX = 8;
+export function addReaction(list: Burst[], emoji: string, by: string, now: number): Burst[] {
+  const up = list.filter((b) => now - b.start < BURST_MS);
+  const same = up.findIndex((b) => b.emoji === emoji && now - b.start < JOIN_MS);
+  if (same >= 0) return up.map((b, i) => (i === same ? { ...b, n: b.n + 1, who: by && !b.who.includes(by) ? [...b.who, by] : b.who } : b));
+  if (up.length >= BURSTS_MAX) return up;
+  const free = ([0, 1] as const).map((col) => Math.max(now, ...up.filter((b) => b.col === col).map((b) => b.start + GAP_MS)));
+  const col = free[0] < free[1] || (free[0] === free[1] && up[up.length - 1]?.col !== 0) ? 0 : 1;
+  return [...up, { id: (list[list.length - 1]?.id ?? 0) + 1, emoji, who: by ? [by] : [], n: 1, col, start: free[col] }];
+}
+
+/** What came of the songs picked from a playlist that didn't make it: every one is named, with its reason. */
+const WHY: Record<string, string> = {
+  duplicate_queued: "already in the queue",
+  duplicate_playing: "playing now",
+  duplicate_recent: "played not long ago",
+  too_long: "too long",
+  live: "a live stream",
+  limit: "over your limit",
+  queue_full: "the queue is full",
+};
+export function leftOut(songs: { title: string; code?: string }[]): string {
+  return `Left out: ${songs.map((s) => `${s.title} (${WHY[s.code ?? ""] ?? "couldn't be added"})`).join(", ")}.`;
+}
+
 /** Why a song waits below one with fewer votes: everyone gets a turn. Returns the song that goes first. */
 function waitsFor(queue: QueueItem[], i: number): QueueItem | null {
   const free = (q: QueueItem) => !q.locked && !q.filler && !q.pinned;

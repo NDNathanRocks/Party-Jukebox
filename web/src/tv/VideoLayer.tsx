@@ -216,6 +216,11 @@ export function VideoLayer({
     }
   }, [wantId, video?.offset, isReady]); // eslint-disable-line react/exhaustive-deps -- a new object for the same video must not reload it
 
+  // a pause doesn't count towards "this video never started"
+  useEffect(() => {
+    if (playing && !everHealthy.current) loadedAt.current = Date.now();
+  }, [playing]);
+
   // sync loop
   useEffect(() => {
     const t = setInterval(() => {

@@ -77,6 +77,13 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B50 | P3 | `Guest.tsx`, `Host.tsx` | Nobody told a guest that their song couldn't be played; an announcement they had closed stayed hidden when shown again | A message on their phone and the host's; the closed mark goes with the announcement | fixed |
 | B51 | P3 | agent | A second agent on standby still trimmed Pear's queue | It leaves the queue alone | fixed |
 | B52 | P3 | server | Dead code: `RefBody`, `handed_at`, two `Client` fields, the `stopped` message, the host action `auto` | Removed | fixed |
+| B53 | P2 | `conductor.py` | A song the host started by hand in Pear was replaced after 2.5 s, against what the docs promise | One that comes on in the middle of ours, with no skip or command under way, is left to finish | fixed |
+| B54 | P3 | `conductor.py` | Party playlist songs were lost for good if search was down while the playlist loaded | They stay on the list and are looked up again | fixed |
+| B55 | P3 | `engine.py` | After an outage "Just played" was out of order; a song from an old backup counted as just played | Filed when it really ended, before the ones that followed | fixed |
+| B56 | P3 | `agent_link.py` | A command under way when the agent reconnected waited out its 20 s | It ends with its connection | fixed |
+| B57 | P3 | `VideoLayer.tsx` | After a long pause the TV could give up on a video that never had its chance | Pauses don't count | fixed |
+| B58 | P3 | `hub.py` | With a full house every vote could cost Render's small CPU most of its time | Updates are spaced by what they cost, so at most a fifth goes to them | fixed |
+| B59 | P3 | server | A tree badge that no page ever showed; a host seek action with no button | Removed, and from DECISIONS.md | fixed |
 | S12 | P2 | `main.py` | Changing the host PIN signed nobody out for up to 3 days | The PIN is part of the login's signature | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |
@@ -119,6 +126,11 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | U28 | P2 | `tv.css` | Reactions covered the lyrics and the queue; lyrics ran into the cover | Two columns in the free lane; the lyrics stop above the song | fixed |
 | U29 | P2 | host | Pause and Skip looked usable with the player offline, and scrolled away on a desktop; no progress bar or covers | Off while offline, always in view, bar and covers added | fixed |
 | U30 | P3 | all | Join button below the fold on a phone held sideways; small QR code; "Video only" empty without a video; record off centre on empty screens; a two-line title moved the list; a removed song vanished; three messages for one lost connection | Fixed one by one | fixed |
+| U31 | P2 | TV | Reactions from several people piled into a blob, and were hidden during the record moment | The same emoji becomes one with a count, and glows when three or more join in; others wait their turn; they rise beside the record too | fixed |
+| U32 | P2 | TV, guest, host | A vote to skip was never explained: the song just ended | "1 of 2 want to skip" on the TV, then "The room voted to skip" on every screen | fixed |
+| U33 | P2 | `Add.tsx` | Playlist songs that couldn't be added weren't all mentioned, and weren't marked in the list | Marked beforehand; each one left out is named with its reason | fixed |
+| U34 | P3 | guest | Every add left the search; a message covered the button it was about; long titles crowded the header | After the first add you stay; the message sits above the button; long titles are smaller | fixed |
+| U35 | P3 | TV, host | No hint of more than five songs; Announcement below the fold | "7 songs waiting"; Announcement comes first | fixed |
 
 S01 still needs the owner: set a new `HOST_PIN` on Render.
 
@@ -141,6 +153,6 @@ S01 still needs the owner: set a new `HOST_PIN` on Render.
 - `differential-review` by hand: no P0-P2. Accepted: a banned guest can come back under a new name, because there are no accounts. The host can pause requests.
 - oxlint's React Compiler rules are off: the app doesn't use the compiler, and the TV keeps its clock in refs so a 4 Hz loop never re-renders the screen.
 - `/verify` isn't installed: the browser tests in `web/e2e` and the demo party do that job.
-- Accepted (P3): someone who changes the song by hand in Pear right after one of ours sees it replaced after two seconds; it can't be told from YouTube's autoplay. An abandoned search still finishes on the server.
+- Accepted (P3): a song started by hand in Pear in the last ten seconds of another is replaced; it can't be told from YouTube's autoplay. An abandoned search still finishes on the server.
 - Impeccable's PRODUCT.md answers were inferred from the repo, as asked.
 - With the party PC out of reach, the TV's clock and lyrics run on: in a real internet outage the music does too, and stopping the words mid-song would be wrong more often than right. If only Pear is gone, they stop.

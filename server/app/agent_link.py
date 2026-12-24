@@ -46,19 +46,24 @@ class AgentLink:
                 await self.ws.close(code=4000, reason="replaced by a newer agent connection")
             except Exception:  # noqa: BLE001
                 pass
+        self._drop_pending()
         self.ws = ws
         self.agent_info = hello
         self.player_connected = bool(hello.get("player_connected"))
         self.connected_at = self.last_seen = time.time()
 
+    def _drop_pending(self) -> None:
+        """Answers that can't come any more: their connection is gone."""
+        for fut in self._pending.values():
+            if not fut.done():
+                fut.set_exception(ConnectionError("agent disconnected"))
+        self._pending.clear()
+
     def detach(self, ws: WebSocket) -> None:
         if self.ws is ws:
             self.ws = None
             self.player_connected = False
-            for fut in self._pending.values():
-                if not fut.done():
-                    fut.set_exception(ConnectionError("agent disconnected"))
-            self._pending.clear()
+            self._drop_pending()
 
     async def send(self, msg: dict[str, Any]) -> bool:
         ws = self.ws

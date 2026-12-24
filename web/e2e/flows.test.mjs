@@ -352,4 +352,24 @@ test("a guest without an idea gets some, and one the host has paused isn't invit
   assert.equal(await zed.locator(".key.add:enabled").count(), 0);
 });
 
+test("songs from a playlist that can't be added are named, with the reason", async () => {
+  const deb = await party.guest("Deb");
+  await deb.getByRole("button", { name: "Add a song" }).click();
+  await deb.getByRole("searchbox").first().fill("https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV");
+  const free = deb.locator(".strip.pick:enabled");
+  await free.first().waitFor();
+  const [one, two] = [await free.nth(0).locator(".strip-title").innerText(), await free.nth(1).locator(".strip-title").innerText()];
+  await free.nth(0).click();
+  await free.nth(1).click();
+  // meanwhile someone else asks for one of them
+  const eve = await party.guest("Eve");
+  await eve.getByRole("button", { name: "Add a song" }).click();
+  await eve.getByRole("searchbox").fill(one);
+  await eve.locator(".key.add:enabled").first().click();
+  await eve.locator(".strip.fresh").waitFor();
+  await deb.getByRole("button", { name: "Add 2 songs" }).click();
+  await deb.locator(".g-notice", { hasText: `Added 1 song. Left out: ${one} (already in the queue).` }).waitFor();
+  await deb.locator(".strip", { hasText: two }).first().waitFor();
+});
+
 test("no page threw an error or was blocked by the security policy", () => assert.deepEqual(party.problems, []));

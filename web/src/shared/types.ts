@@ -19,7 +19,6 @@ export interface QueueItem extends TrackLite {
   pinned?: boolean;
   locked?: boolean;
   filler?: boolean;
-  festive?: boolean;
   my_vote?: number;
   mine?: boolean;
   guest_id?: string;
@@ -34,7 +33,6 @@ export interface NowPlaying extends TrackLite {
   skip_votes: number;
   skip_needed: number;
   i_voted_skip: boolean;
-  festive?: boolean;
   /** this guest added it (guests only) */
   mine?: boolean;
 }

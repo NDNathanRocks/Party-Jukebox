@@ -429,8 +429,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
 
     def _annotate(res: dict[str, Any]) -> dict[str, Any]:
         def ann(d: dict[str, Any]) -> dict[str, Any]:
-            if d.get("video_id"):
-                d["status"] = E.search_dupe_hint(d["video_id"], d["title"], d["artist"])
+            # (a Spotify song has no video id yet, but its name says enough)
+            d["status"] = E.search_dupe_hint(d.get("video_id") or "", d["title"], d["artist"])
             d["too_long"] = bool(d.get("duration") and d["duration"] > E.rules.max_song_seconds)
             return d
 
@@ -586,8 +586,6 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             await party.conductor.player_cmd(a)
         elif a == "volume" and body.value is not None:
             await party.conductor.player_cmd("volume", volume=max(0, min(100, int(body.value))))
-        elif a == "seek" and body.value is not None:
-            await party.conductor.player_cmd("seek", seconds=max(0.0, float(body.value)))
         else:
             raise HTTPException(400, {"code": "bad_action", "message": "Unknown action"})
         party.hub.notify()

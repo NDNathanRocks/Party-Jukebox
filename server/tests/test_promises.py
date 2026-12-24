@@ -343,3 +343,103 @@ async def test_a_server_that_just_started_says_so_until_the_backup_is_in(tmp_pat
         if rig.agent:
             await rig.stop_agent()
         await rig.stop_server()
+
+
+# ------------------------------------------------------------- playlists
+async def test_a_playlist_marks_what_is_already_queued_or_played(rig):
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        link = {"text": "https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV"}
+        pl = (await c.post("/api/resolve", json=link, headers=a)).json()["items"]
+        assert pl[2]["ref"].startswith("sp:") and not pl[2]["status"]
+        await c.post("/api/add", json={"ref": pl[2]["ref"]}, headers=a)
+        await c.post("/api/add", json={"ref": pl[3]["ref"]}, headers=a)
+        again = (await c.post("/api/resolve", json=link, headers=a)).json()["items"]
+        assert {again[2]["status"], again[3]["status"]} <= {"playing", "queued"}
+        own = (await c.post("/api/add", json={"ref": pl[3]["ref"]}, headers=a)).json()
+        assert "You've already added" in own["message"]
+
+
+# ------------------------------------------------------ started by hand
+async def test_a_song_started_by_hand_mid_song_is_left_to_finish(rig):
+    E, p = rig.party.engine, rig.player
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        for q in ("toxic", "africa"):
+            await c.post("/api/add", json={"ref": await search_ref(c, a, q)}, headers=a)
+        await wait_for(lambda: E.now_playing and E.now_playing.is_playing, msg="playing")
+        await p.seek(60)
+        await wait_for(lambda: E.now_playing.position > 50, msg="a minute in")
+        p.queue.insert(0, {"video_id": "byhandbyhan", "title": "By hand", "artist": "H", "duration": 200,
+                           "album": None, "thumbnail": None})
+        await p._advance()
+        await wait_for(lambda: E.now_playing.track.title == "By hand", msg="it's on")
+        await asyncio.sleep(5)
+        assert E.now_playing.track.title == "By hand"
+        await p.seek(192)
+        await wait_for(lambda: E.now_playing.track.title == "Africa", 15, "the party goes on after it")
+
+
+# ------------------------------------------------- the party playlist
+async def test_playlist_songs_survive_a_search_that_is_down(monkeypatch):
+    e = PartyEngine()
+    r = Resolver(FakeCatalog(), FakeSpotify())
+    c = Conductor(e, AgentLink(), r, None, lambda: None)
+    real, down, quick = r.match_source, True, asyncio.sleep
+
+    async def match(src):
+        if down:
+            raise LookupError_("down", "no answer")
+        return await real(src)
+
+    r.match_source = match
+    monkeypatch.setattr("app.conductor.asyncio.sleep", lambda s: quick(0.001))
+    await c.set_filler("https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV")
+    n = len(e.filler.pending)
+    await quick(0.3)
+    assert n and len(e.filler.pending) == n and not e.filler.tracks
+    down = False
+    await wait_for(lambda: not e.filler.pending, 5, "looked up after all")
+    assert e.filler.tracks
+
+
+# ---------------------------------------------------------- just played
+def test_just_played_is_in_the_order_it_was_heard():
+    e = PartyEngine(clock=Clock())
+    a = e.join("Ana").id
+    for i in range(3):
+        e.add(a, T(i))
+        e.clock.tick()
+    e.track_started(e.take_next()[0])
+    e.played_elsewhere([T(1).video_id])  # while the line was down
+    e.track_started(T(2))
+    assert [h["title"] for h in e.public_state()["recent"]] == [T(1).title, T(0).title]
+
+
+def test_a_song_from_an_old_backup_did_not_just_play():
+    e = PartyEngine(clock=Clock())
+    a = e.join("Ana").id
+    e.add(a, T(0))
+    e.track_started(e.take_next()[0])
+    back = PartyEngine(clock=e.clock)
+    snap = e.snapshot()
+    e.clock.tick(48 * 3600)
+    back.recover(snap)
+    back.track_started(T(5))
+    assert back.search_dupe_hint(T(0).video_id, T(0).title, T(0).artist) is None
+
+
+# ------------------------------------------------------------ the agent
+async def test_a_command_ends_when_a_new_agent_connection_takes_over():
+    class Line:
+        async def send_text(self, text): ...
+        async def send_json(self, msg): ...
+        async def close(self, **k): ...
+
+    link = AgentLink()
+    await link.attach(Line(), {"player_connected": True})
+    cmd = asyncio.create_task(link.command("play_now", timeout=20))
+    await asyncio.sleep(0.05)
+    await link.attach(Line(), {"player_connected": True})
+    with pytest.raises(ConnectionError):
+        await asyncio.wait_for(cmd, 1)

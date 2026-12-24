@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../shared/api";
-import { addToCard, fmtTime, names, whyHere, type AddedCard } from "../shared/logic";
+import { BURST_MS, addReaction, addToCard, fmtTime, names, whyHere, type AddedCard, type Burst } from "../shared/logic";
 import { Garland } from "../shared/Garland";
 import { IconPause } from "../shared/icons";
 import { estPosition, useLive } from "../shared/live";
@@ -16,20 +16,12 @@ import "./tv.css";
 interface Toast {
   id: number;
   e: PartyEvent;
-  /** null: a song that had to be taken out */
+  /** null: a song that was skipped or had to be taken out */
   card: AddedCard | null;
-}
-
-interface Floater {
-  id: number;
-  emoji: string;
-  by: string;
-  x: number; // vw into their lane
 }
 
 const SPOTLIGHT_MS = 5400;
 const LANDING_MS = 1050; // the end of it: the card goes, the record lands in its place, the room comes back
-const MAX_FLOATERS = 18; // a phone-mashing room must not bog the TV down
 
 export default function Tv() {
   const [toast, setToast] = useState<Toast | null>(null);
@@ -37,7 +29,7 @@ export default function Tv() {
   const [joinUrl, setJoinUrl] = useState(location.origin);
   const [videoOn, setVideoOn] = useState(false);
   const [pick, setPick] = useState<{ id: number; e: PartyEvent } | null>(null);
-  const [floaters, setFloaters] = useState<Floater[]>([]);
+  const [floaters, setFloaters] = useState<Burst[]>([]);
   const [resync, setResync] = useState(0);
   const [videoStatus, setVideoStatus] = useState<TvStatus["video"]>("idle");
   const pos = useRef<PosMsg | null>(null);
@@ -51,14 +43,19 @@ export default function Tv() {
       setTimeout(() => setPick((p) => (p?.id === id ? null : p)), SPOTLIGHT_MS);
       return;
     }
-    if (e.kind !== "added" && e.kind !== "unavailable") return;
+    if (e.kind === "now_playing") return;
     // One card at a time, so it never climbs over Up next. Bad news wins; a new song shows in the list anyway.
     setToast((t) => {
-      if (e.kind === "unavailable") return { id: Date.now(), e, card: null };
+      if (e.kind !== "added") return { id: Date.now(), e, card: null };
       if (t && !t.card) return t;
       return { id: t?.id ?? Date.now(), e, card: addToCard(t?.card ?? null, e.by || "Someone", e.title) };
     });
   }, []);
+  useEffect(() => {
+    if (!floaters.length) return;
+    const t = setTimeout(() => setFloaters((list) => list.filter((b) => Date.now() - b.start < BURST_MS)), Math.min(...floaters.map((b) => b.start)) + BURST_MS + 20 - Date.now());
+    return () => clearTimeout(t);
+  }, [floaters]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 6500);
@@ -72,10 +69,7 @@ export default function Tv() {
   }, []);
   const onMessage = useCallback((m: any) => {
     if (m.type === "reaction" && typeof m.emoji === "string") {
-      const f: Floater = { id: Date.now() + Math.random(), emoji: m.emoji, by: String(m.by ?? ""), x: 0 };
-      // two columns, taking turns: two that arrive together don't cover each other
-      setFloaters((list) => [...list.slice(-(MAX_FLOATERS - 1)), { ...f, x: list[list.length - 1]?.x ? 0 : 6.4 }]);
-      setTimeout(() => setFloaters((list) => list.filter((x) => x.id !== f.id)), 4200);
+      setFloaters((list) => addReaction(list, m.emoji, String(m.by ?? ""), Date.now()));
     } else if (m.type === "resync") {
       smooth.current.vid = null; // next clock read snaps to the latest reported position
       setResync((x) => x + 1);
@@ -212,7 +206,7 @@ export default function Tv() {
       <Garland count={26} twinkle height={70} />
 
       {mode === "info" ? (
-        <InfoMode joinUrl={joinUrl} upNext={upNext} np={np} playing={playing} />
+        <InfoMode joinUrl={joinUrl} upNext={upNext} total={st?.queue.length ?? 0} np={np} playing={playing} />
       ) : (
         <>
           {showLyrics && (
@@ -239,7 +233,7 @@ export default function Tv() {
                 <span>{joinUrl.replace(/^https?:\/\//, "")}</span>
               </div>
             </div>
-            {upNext.length > 0 && <UpNext items={upNext} />}
+            {upNext.length > 0 && <UpNext items={upNext} total={st?.queue.length ?? 0} />}
           </aside>
 
           {st && <NowPlayingBar np={np} getPos={getPos} playing={playing} />}
@@ -255,10 +249,7 @@ export default function Tv() {
 
       <div className="tv-floaters" aria-hidden>
         {floaters.map((f) => (
-          <div key={f.id} className="tv-floater" style={{ left: `calc(var(--lane) + ${f.x}vw)` }}>
-            <span className="tv-floater-emoji">{f.emoji}</span>
-            {f.by && <span className="tv-floater-by">{f.by}</span>}
-          </div>
+          <Floater key={f.id} f={f} spot={!!pick} />
         ))}
       </div>
 
@@ -268,7 +259,7 @@ export default function Tv() {
             <Art src={toast.e.thumbnail} className="tv-toast-art" />
             <div>
               {!toast.card ? (
-                "Not available on YouTube Music here, so it was taken out"
+                toast.e.kind === "skipped" ? "The room voted to skip" : "Not available on YouTube Music here, so it was taken out"
               ) : (
                 <>
                   <b>{names(toast.card.who)}</b> added{toast.card.n > 1 && ` ${toast.card.n} songs`}
@@ -359,12 +350,40 @@ function Score({ n }: { n: number }) {
 }
 
 /** The next songs as title strips. Votes move them, and they visibly change places. */
-function UpNext({ items }: { items: QueueItem[] }) {
+function Floater({ f, spot }: { f: Burst; spot: boolean }) {
+  const [beside] = useState(spot); // it stays in the lane it took off in
+  const [wait] = useState(() => Math.max(0, f.start - Date.now()));
+  const [first, ...others] = f.who;
+  return (
+    <div className={`tv-floater${f.who.length > 2 ? " room" : ""}${beside ? " beside" : ""}`} style={{ left: `calc(var(--lane) + ${f.col * 6.4}vw)`, animationDelay: `${wait}ms` }}>
+      <span className="tv-floater-emoji" style={{ scale: String(1 + Math.min(f.n - 1, 5) * 0.07) }}>
+        {f.emoji}
+        {f.n > 1 && (
+          <b key={f.n}>
+            {"\u00d7"}
+            {f.n}
+          </b>
+        )}
+      </span>
+      {first && others.length < 2 && (
+        <span className="tv-floater-by">
+          <span>{first}</span>
+          {others.length === 1 && " +1"}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function UpNext({ items, total }: { items: QueueItem[]; total: number }) {
   const list = useRef<HTMLOListElement>(null);
   useFlip(list, items.map((q) => q.id).join(), 700);
   return (
     <div className="tv-next">
-      <h2>Up next</h2>
+      <h2>
+        Up next
+        {total > items.length && <small>{total} songs waiting</small>}
+      </h2>
       <ol className="strips" ref={list}>
         {items.map((q, i) => (
           <li key={q.id} data-flip={q.id} className={`strip${q.locked ? " lit" : ""}${q.filler ? " house" : ""}`}>
@@ -414,6 +433,11 @@ function NowPlayingBar({ np, getPos, playing }: { np: NowPlaying | null; getPos:
         <div className="tv-np-artist">
           {np.artist}
           {np.added_by && <b>{np.added_by}'s pick</b>}
+          {np.skip_votes > 0 && np.skip_votes >= Math.min(2, np.skip_needed - 1) && (
+            <span className="tv-np-skip">
+              {np.skip_votes} of {np.skip_needed} want to skip
+            </span>
+          )}
         </div>
         <div className="tv-np-progress">
           <span>{fmtTime(pos)}</span>
@@ -427,7 +451,7 @@ function NowPlayingBar({ np, getPos, playing }: { np: NowPlaying | null; getPos:
   );
 }
 
-function InfoMode({ joinUrl, upNext, np, playing }: { joinUrl: string; upNext: QueueItem[]; np: NowPlaying | null; playing: boolean }) {
+function InfoMode({ joinUrl, upNext, total, np, playing }: { joinUrl: string; upNext: QueueItem[]; total: number; np: NowPlaying | null; playing: boolean }) {
   return (
     <div className="tv-info">
       <div className="tv-info-join">
@@ -448,7 +472,7 @@ function InfoMode({ joinUrl, upNext, np, playing }: { joinUrl: string; upNext: Q
             </div>
           </div>
         )}
-        {upNext.length ? <UpNext items={upNext} /> : <p className="tv-info-empty">No requests waiting. Be the first!</p>}
+        {upNext.length ? <UpNext items={upNext} total={total} /> : <p className="tv-info-empty">No requests waiting. Be the first!</p>}
       </div>
     </div>
   );

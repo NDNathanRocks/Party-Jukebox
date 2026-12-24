@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ApiError, api } from "../shared/api";
 import { IconCheck, IconClose, IconPlus } from "../shared/icons";
-import { LINK_RE, fmtTime, plural } from "../shared/logic";
+import { LINK_RE, fmtTime, leftOut, plural } from "../shared/logic";
 import { session } from "../shared/store";
 import type { PartyState, TrackLite } from "../shared/types";
 import { Art, Spinner, StripSkeletons } from "../shared/ui";
@@ -323,15 +323,21 @@ function Playlist({ pl, left, say, onErr, onDone }: { pl: { name: string; items:
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await api<{ results: { ok?: boolean; message?: string; kind?: string; item_id?: string }[] }>("/api/add_many", {
+      const r = await api<{ results: { ref: string; ok?: boolean; code?: string; message?: string; kind?: string; item_id?: string }[] }>("/api/add_many", {
         body: { refs: picked },
         timeout: 60000,
       });
       const ok = r.results.filter((x) => x.ok);
       const choose = r.results.filter((x) => x.kind === "choose").length;
-      const bad = r.results.find((x) => !x.ok && x.kind !== "choose");
+      // every song that was picked is accounted for: the server stops at the limit and leaves the rest out
+      const bad = picked.flatMap((ref) => {
+        const x = r.results.find((y) => y.ref === ref);
+        if (x?.ok || x?.kind === "choose") return [];
+        return [{ title: pl.items.find((t) => t.ref === ref)?.title ?? "", code: x ? x.code : "limit", message: x?.message }];
+      });
       const said = ok.length ? `Added ${plural(ok.length, "song")}. ` : "";
-      if (bad) say(said + (bad.message ?? "Some songs couldn't be added."), "warn");
+      if (bad.length === 1 && bad[0].message && !ok.length) say(bad[0].message, "warn");
+      else if (bad.length) say(said + leftOut(bad), "warn");
       else if (choose) say(`${said}${plural(choose, "song needs", "songs need")} a closer look: search by name.`, "warn");
       else say(said.trim());
       if (ok.length) onDone(ok[0].item_id);

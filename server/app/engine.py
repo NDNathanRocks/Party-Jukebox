@@ -14,7 +14,7 @@ from typing import Any
 from collections.abc import Callable
 
 from .models import Guest, QueueItem, Rules, Track
-from .textnorm import looks_christmassy, song_key
+from .textnorm import song_key
 
 MAX_NAME_LEN = 24
 MAX_QUEUE_TOTAL = 300  # hard safety cap on the whole queue
@@ -51,6 +51,7 @@ class NowPlaying:
     position_at: float = 0.0  # server clock when position was reported
     is_playing: bool = True
     score: int = 0  # the votes it had when its turn came
+    archived: bool = False  # already in the history (songs were played after it while we were out of touch)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -235,6 +236,9 @@ class PartyEngine:
         key = song_key(track.title, track.artist)
         for q in self._all_pending():
             if q.track.video_id == track.video_id or song_key(q.track.title, q.track.artist) == key:
+                if q.guest_id == guest_id:
+                    raise RuleError("duplicate_queued", f"You've already added \"{q.track.title}\". It's in the queue.",
+                                    item_id=q.id)
                 who = self.guests.get(q.guest_id)
                 by = f" by {who.name}" if who else ""
                 raise RuleError("duplicate_queued",
@@ -500,7 +504,7 @@ class PartyEngine:
         if self.locked_next and self.locked_next.track.video_id == track.video_id:
             item = self.locked_next
             self.locked_next = None
-            item.track.duration = item.track.duration or track.duration
+            item.track.duration = track.duration or item.track.duration  # the player knows how long its copy is
             np = NowPlaying(track=item.track, source="guest", guest_id=item.guest_id, item_id=item.id,
                             started_at=now, position_at=now, score=item.score)
         elif self.locked_filler and self.locked_filler.video_id == track.video_id:
@@ -535,6 +539,11 @@ class PartyEngine:
             self._changed()
 
     def _archive(self, np: NowPlaying, now: float) -> None:
+        if np.archived:
+            return
+        np.archived = True
+        if np.is_playing and np.track.duration:  # in an old backup it ended long ago
+            now = min(now, np.position_at + max(0.0, np.track.duration - np.position))
         self.history.append(HistoryEntry(np.track, np.guest_id, np.source, now, np.score))
         if len(self.history) > HISTORY_KEEP:
             self.history = self.history[-HISTORY_KEEP:]
@@ -567,7 +576,6 @@ class PartyEngine:
             "up": len(q.up),
             "down": len(q.down),
             "pinned": q.pinned_at is not None,
-            "festive": looks_christmassy(t.title, t.album),
         }
         if host:
             d["guest_id"] = q.guest_id
@@ -608,7 +616,6 @@ class PartyEngine:
                 "skip_votes": len(self.skip_votes & active),
                 "skip_needed": self.skip_needed(),
                 "i_voted_skip": bool(viewer and viewer in self.skip_votes),
-                "festive": looks_christmassy(np.track.title, np.track.album),
                 "mine": bool(viewer and np.source == "guest" and np.guest_id == viewer),
             }
         recent = [{"video_id": h.track.video_id, "title": h.track.title, "artist": h.track.artist,
@@ -655,6 +662,8 @@ class PartyEngine:
     def played_elsewhere(self, video_ids: list[str]) -> None:
         """Songs the agent played on its own while we were unreachable: they've had their turn."""
         now = self.clock()
+        if self.now_playing and any(v != self.now_playing.track.video_id for v in video_ids):
+            self._archive(self.now_playing, now)  # it came before them
         for vid in video_ids:
             item = next((q for q in self._all_pending() if q.track.video_id == vid), None)
             if item:
