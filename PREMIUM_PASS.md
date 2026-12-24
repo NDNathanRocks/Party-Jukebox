@@ -102,10 +102,11 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B75 | P3 | `spotify.py` | With Spotify down, guests were told their link was wrong | "Spotify isn't answering" | fixed |
 | B76 | P3 | `engine.py` | Votes down kept counting after they were switched off, and nobody could take them back | They're cleared | fixed |
 | B77 | P3 | `Guest.tsx`, `resolver.py`, `agent.py`, docs | A ban could be dodged in the second after a restart; a search could show 5 results instead of 12; song/video pairs weren't sent again after a server restart; PROTOCOL.md | All four | fixed |
-| B78 | P3 | `resolver.py` | A blocked song could be swapped for another one by the same artist with nearly the same name ("Pt. 1" for "Pt. 2") | The numbers must match and the title be nearly identical | fixed |
+| B78 | P3 | `resolver.py` | A blocked song could be swapped for another one by the same artist with nearly the same name ("Pt. 1" for "Pt. 2") | Digits in the title must match and the title be nearly identical | fixed (part numbers in brackets, words or Roman numerals still slip through: accepted, very rare) |
 | B79 | P3 | `conductor.py` | A live stream in the party playlist would never end | Left out | fixed |
 | B80 | P3 | `main.py` | Skip while the PC was away ended the host's pause although nothing was skipped | The pause holds | fixed |
 | B81 | P3 | `Tv.tsx`, `Host.tsx` | The TV said "Paused" when the music had run out; a volume drag the phone took over showed a volume never sent | Both | fixed |
+| B82 | P2 | `host.css` | The host page on some phones jumped 24 px when the font arrived (layout shift 0.23, Lighthouse 89) | The guest count has its own line there from the start; a browser test holds the fonts back and measures every page | fixed |
 | S12 | P2 | `main.py` | Changing the host PIN signed nobody out for up to 3 days | The PIN is part of the login's signature | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |

@@ -114,6 +114,30 @@ test("reduced motion: nothing flies, and nothing goes missing", async () => {
   assert.equal(await tv.locator(".tv-spot").evaluate((e) => getComputedStyle(e).opacity), "1");
 });
 
+test("no page jumps when its fonts arrive late", async () => {
+  const guest = { "jukebox.guest": JSON.stringify(farah) };
+  const jumped = {};
+  for (const [path, width, storage] of [["/", 390, {}], ["/", 390, guest], ["/host", 390, { "jukebox.host": token }],
+    ["/host", 412, { "jukebox.host": token }], ["/host", 1440, { "jukebox.host": token }], ["/tv", 1920, {}]]) {
+    const p = await party.open("/healthz", { width, height: width > 1000 ? 1080 : 840, storage });
+    await p.route(/\.woff2/, async (r) => {
+      await new Promise((ok) => setTimeout(ok, 1200));
+      await r.continue();
+    });
+    await p.addInitScript(() => {
+      window.shifts = 0;
+      new PerformanceObserver((l) => l.getEntries().forEach((e) => (window.shifts += e.value))).observe({ type: "layout-shift", buffered: true });
+    });
+    await p.goto(new URL(path, p.url()).href);
+    await p.evaluate(() => new Promise((ok) => setTimeout(ok, 800)).then(() => document.fonts.ready));
+    await p.waitForTimeout(700);
+    const s = await p.evaluate(() => window.shifts);
+    if (s > 0.05) jumped[`${path} at ${width}${Object.keys(storage)}`] = s;
+    await p.context().close();
+  }
+  assert.deepEqual(jumped, {});
+});
+
 test("everything can be done from the keyboard", async () => {
   const p = await party.open("/", { width: 1440, height: 900, storage: { "jukebox.guest": JSON.stringify(farah) } });
   await p.getByRole("heading", { name: "Up next" }).waitFor();

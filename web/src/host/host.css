@@ -480,6 +480,9 @@
   }
 }
 @media (max-width: 480px) {
+  .h-status > .h-dim {
+    flex-basis: 100%; /* always its own line: whether it fits beside the lights depends on the font having loaded */
+  }
   .h-text span {
     white-space: normal; /* who, votes and artist need the second line here */
     line-height: 1.3;
