@@ -178,4 +178,4 @@ S01 still needs the owner: set a new `HOST_PIN` on Render.
 - Accepted (P3): a song started by hand in Pear in the last ten seconds of another is replaced; it can't be told from YouTube's autoplay. An abandoned search still finishes on the server.
 - Impeccable's PRODUCT.md answers were inferred from the repo, as asked.
 - With the party PC out of reach, the TV's clock and lyrics run on: in a real internet outage the music does too, and stopping the words mid-song would be wrong more often than right. If only Pear is gone, they stop.
-- Accepted (P3): if the internet is out and the next song is one YouTube Music skips, one autoplay song plays before the agent tries the next (seen in 1 of 16 random three-hour parties).
+- Accepted (P3): YouTube's autoplay can fill in for 15 to 60 s while Pear is failing or very slow, or when several songs in a row can't be played, and for longer while the agent itself is stopped or the internet is out and the next song is one YouTube Music skips. Seen in most of 16 random three-hour parties, which break something every few minutes; the stretches traced (seeds 4, 12, 14, and one in 16) all had one of those causes.
