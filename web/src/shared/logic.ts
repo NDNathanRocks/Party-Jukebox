@@ -62,3 +62,17 @@ export function names(who: string[]): string {
   if (who.length < 3) return who.join(" and ");
   return `${who[0]} and ${who.length - 1} others`;
 }
+
+/** Why a song waits below one with fewer votes: everyone gets a turn. Returns the song that goes first. */
+function waitsFor(queue: QueueItem[], i: number): QueueItem | null {
+  const free = (q: QueueItem) => !q.locked && !q.filler && !q.pinned;
+  if (!free(queue[i])) return null;
+  for (let j = i - 1; j >= 0; j--) if (free(queue[j]) && queue[j].score < queue[i].score) return queue[j];
+  return null;
+}
+/** The reason a row isn't where its votes would put it, if there is one. */
+export function whyHere(queue: QueueItem[], i: number): string {
+  if (queue[i].pinned && !queue[i].locked) return "moved up by the host";
+  const first = waitsFor(queue, i);
+  return !first ? "" : first.mine ? "after your turn" : `after ${first.added_by ?? "someone"}'s turn`;
+}

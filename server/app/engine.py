@@ -82,6 +82,7 @@ class Filler:
     source_url: str = ""
     tracks: list[Track] = field(default_factory=list)
     index: int = 0
+    pending: list[dict[str, Any]] = field(default_factory=list)  # Spotify songs still to be looked up
 
     def next_track(self) -> Track | None:
         if not self.tracks:
@@ -95,12 +96,13 @@ class Filler:
 
     def to_dict(self) -> dict[str, Any]:
         return {"name": self.name, "source_url": self.source_url, "index": self.index,
-                "tracks": [t.to_dict() for t in self.tracks]}
+                "tracks": [t.to_dict() for t in self.tracks], "pending": self.pending}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Filler:
         return cls(name=d.get("name", ""), source_url=d.get("source_url", ""),
-                   index=d.get("index", 0), tracks=[Track.from_dict(t) for t in d.get("tracks", [])])
+                   index=d.get("index", 0), tracks=[Track.from_dict(t) for t in d.get("tracks", [])],
+                   pending=list(d.get("pending") or []))
 
 
 @dataclass
@@ -117,6 +119,10 @@ class HistoryEntry:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> HistoryEntry:
         return cls(Track.from_dict(d["track"]), d.get("guest_id"), d.get("source", "guest"), d["played_at"])
+
+
+def _same_song(a: Track, b: Track) -> bool:
+    return a.video_id == b.video_id or song_key(a.title, a.artist) == song_key(b.title, b.artist)
 
 
 class PartyEngine:
@@ -243,7 +249,13 @@ class PartyEngine:
     def add(self, guest_id: str, track: Track, as_host: bool = False) -> QueueItem:
         self.check_can_add(guest_id, track, as_host=as_host)
         item = QueueItem(id=secrets.token_urlsafe(8), track=track, guest_id=guest_id, added_at=self.clock())
-        self.queue[item.id] = item
+        up = self.locked_filler
+        if up and _same_song(up, track):
+            # The playlist is about to play this very song: now it's this guest's. Queued as well, it would
+            # follow itself.
+            item.track, self.locked_next, self.locked_filler = up, item, None
+        else:
+            self.queue[item.id] = item
         self._changed()
         return item
 
@@ -403,10 +415,12 @@ class PartyEngine:
             return self.locked_next.track, "guest", self.locked_next
         if self.locked_filler:
             return self.locked_filler, "filler", None
-        ordered = self.ordered_queue()
-        if ordered:
-            item = ordered[0]
+        np = self.now_playing
+        for item in self.ordered_queue():
             del self.queue[item.id]
+            if np and np.track.video_id == item.track.video_id:
+                self._changed()
+                continue  # it's on right now: that was its turn
             self.locked_next = item
             self._changed()
             return item.track, "guest", item
@@ -545,9 +559,9 @@ class PartyEngine:
         if viewer:
             up_next = [{**v, "my_vote": 1 if viewer in q.up else (-1 if viewer in q.down else 0),
                         "mine": q.guest_id == viewer} for q, v in zip(items, up_next, strict=True)]
-        if not up_next and self.locked_filler:
+        if self.locked_filler:  # the player already has it: it comes before whatever was added since
             t = self.locked_filler
-            up_next.append({"id": "filler", "video_id": t.video_id, "title": t.title, "artist": t.artist,
+            up_next.insert(0, {"id": "filler", "video_id": t.video_id, "title": t.title, "artist": t.artist,
                             "duration": t.duration, "thumbnail": t.thumbnail, "added_by": None,
                             "filler": True, "locked": True, "score": 0, "up": 0, "down": 0})
         now_view = None
@@ -695,9 +709,9 @@ class PartyEngine:
                 was.name, was.last_seen = g.name, max(was.last_seen, g.last_seen)
             else:
                 old.guests[g.id] = g
-        have = {q.track.video_id for q in old.queue.values()}
+        there = [q.track for q in old.queue.values()] + ([old.now_playing.track] if old.now_playing else [])
         for q in self._all_pending():
-            if q.track.video_id not in have:
+            if not any(_same_song(q.track, t) for t in there):
                 old.queue[q.id] = q
         mine = self.host_set
         old.rules.update({k: v for k, v in self.rules.to_dict().items() if f"rule:{k}" in mine})

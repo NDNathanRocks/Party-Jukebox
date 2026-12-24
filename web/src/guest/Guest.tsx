@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, loadGuest, saveGuest, type GuestIdentity } from "../shared/api";
 import { Garland } from "../shared/Garland";
 import { useMedia } from "../shared/hooks";
 import { IconClose, IconList, IconMe, IconPlus } from "../shared/icons";
 import { useLive } from "../shared/live";
 import { settleVotes, type Votes } from "../shared/logic";
+import { calm, flyFrom, useGlide } from "../shared/motion";
 import { session } from "../shared/store";
 import type { PartyState, QueueItem } from "../shared/types";
+import { Record as Disc } from "../shared/ui";
 import { AddView } from "./Add";
 import { Join } from "./Join";
 import { MineView } from "./Mine";
@@ -15,7 +17,19 @@ import { QueueView } from "./Queue";
 import "./guest.css";
 
 type Tab = "queue" | "add" | "mine";
-export type Say = (text: string, tone?: "ok" | "warn") => void;
+interface Extra {
+  /** a way to take it back */
+  undo?: () => void;
+  /** this guest's song has started: a moment, not a message */
+  song?: { title: string; thumbnail?: string | null };
+}
+interface Notice extends Extra {
+  id: number;
+  text: string;
+  tone: "ok" | "warn";
+  offline?: boolean;
+}
+export type Say = (text: string, tone?: "ok" | "warn", extra?: Extra) => void;
 
 export default function Guest() {
   const [me, setMe] = useState<GuestIdentity | null>(() => loadGuest());
@@ -28,7 +42,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   const st = live.state;
   const [tab, setTab] = useState<Tab>(() => (session.get("jukebox.shared") ? "add" : "queue"));
   const wide = useMedia("(min-width: 1200px)"); // room for the queue and the search side by side
-  const [notice, setNotice] = useState<{ id: number; text: string; tone: "ok" | "warn"; offline?: boolean } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [votes, setVotes] = useState<Votes>({});
   const [fresh, setFresh] = useState<string | null>(null);
 
@@ -37,10 +51,10 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   const online = useRef(live.connected);
   online.current = live.connected;
 
-  const say = useCallback<Say>((text, tone = "ok") => setNotice({ id: Date.now(), text, tone }), []);
+  const say = useCallback<Say>((text, tone = "ok", extra) => setNotice({ id: Date.now(), text, tone, ...extra }), []);
   useEffect(() => {
     if (!notice) return;
-    const t = setTimeout(() => setNotice(null), notice.tone === "warn" ? 6000 : 3500);
+    const t = setTimeout(() => setNotice(null), notice.tone === "warn" || notice.undo || notice.song ? 6000 : 3500);
     return () => clearTimeout(t);
   }, [notice]);
 
@@ -95,6 +109,9 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   }, [st]);
 
   useMySongAlerts(st, say);
+  const room = useRef<HTMLDivElement>(null);
+  useGlide(room, !!st);
+  useLanding(st);
 
   const vote = async (item: QueueItem, value: number) => {
     const current = votes[item.id]?.value ?? item.my_vote ?? 0;
@@ -135,7 +152,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   };
 
   return (
-    <div className="g-app">
+    <div className="g-app" data-tab={shown}>
       <header className="g-stage">
         <Garland count={14} />
         <h1 className="sr-only">Party Jukebox</h1>
@@ -143,7 +160,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
         {st?.now_playing && !st.me?.banned && <Reactions onErr={onErr} />}
       </header>
 
-      <div className="g-room">
+      <div className="g-room" ref={room}>
         <Banners st={st} connected={live.connected} struggling={live.struggling} retry={live.retry} annGone={annGone} hideAnn={setAnnGone} />
         {wide && <main className="g-main">{queue}</main>}
         <Side className={wide ? "g-side" : "g-tabbed"} aria-label={wide ? "Your songs" : undefined}>
@@ -172,10 +189,30 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
       </div>
 
       <div className="g-notices" role="status">
-        {notice && (
-          <div key={notice.id} className={`g-notice ${notice.tone}`}>
-            {notice.text}
+        {notice?.song ? (
+          <div key={notice.id} className="g-notice g-on-now">
+            <Disc id={String(notice.id)} src={notice.song.thumbnail} spinning />
+            <div>
+              <p>{notice.text}</p>
+              <b>{notice.song.title}</b>
+            </div>
           </div>
+        ) : (
+          notice && (
+            <div key={notice.id} className={`g-notice ${notice.tone}`}>
+              {notice.text}
+              {notice.undo && (
+                <button
+                  onClick={() => {
+                    setNotice(null);
+                    notice.undo?.();
+                  }}
+                >
+                  Undo
+                </button>
+              )}
+            </div>
+          )
         )}
       </div>
     </div>
@@ -194,17 +231,35 @@ function useMySongAlerts(st: PartyState | null, say: Say) {
     const prev = last.current;
     last.current = cur;
     if (!prev) return;
-    const buzz = (text: string) => {
-      say(text);
+    const buzz = (text: string, song?: Extra["song"]) => {
+      say(text, "ok", { song });
       try {
         navigator.vibrate?.([180, 90, 180]);
       } catch {
         /* not on this phone */
       }
     };
-    if (np && cur.now !== prev.now) buzz(`Your song is on now: "${np.title}"`);
+    if (np && cur.now !== prev.now) buzz("Your song is on now", np);
     else if (next && cur.next !== prev.next) buzz(`Your song is up next: "${next.title}"`);
   }, [st, say]);
+}
+
+/** The song at the top of the queue lands in the header when it starts: one record on its way, not two. */
+function useLanding(st: PartyState | null) {
+  const top = useRef<{ vid: string | null; x: number; y: number; w: number } | null>(null);
+  const on = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const vid = st?.now_playing?.video_id ?? null;
+    const from = top.current;
+    const disc = document.querySelector<HTMLElement>(".g-np .record");
+    if (vid && vid !== on.current && from?.vid === vid && disc && !calm()) {
+      const y = from.y - window.scrollY;
+      if (y > 0 && y < window.innerHeight) flyFrom(disc, { ...from, y }, disc.offsetHeight, 560);
+    }
+    on.current = vid;
+    const r = document.querySelector(".g-main [data-flip] .art")?.getBoundingClientRect();
+    top.current = r && st?.queue[0] ? { vid: st.queue[0].video_id, x: r.left, y: r.top + window.scrollY, w: r.width } : null;
+  });
 }
 
 function Unreachable({ retry }: { retry: () => void }) {

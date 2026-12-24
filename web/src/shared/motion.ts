@@ -37,9 +37,11 @@ export function useFlip(list: RefObject<HTMLElement | null>, order: string, dura
         if (Math.abs(from) < 1) continue;
         going?.cancel();
         el.style.zIndex = from > 0 ? "2" : "1"; // the one moving up passes over the others
+        el.dataset.moving = "";
         const a = el.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration, easing: EASE_OUT });
         a.onfinish = () => {
           el.style.zIndex = "";
+          delete el.dataset.moving;
           running.current.delete(id);
         };
         running.current.set(id, a);
@@ -57,5 +59,33 @@ export function useKick(el: RefObject<HTMLElement | null>, value: number, from: 
     if (was.current === value) return;
     was.current = value;
     if (!calm()) el.current?.animate?.([from, {}], { duration, easing: EASE_OUT });
+  });
+}
+
+/** Everything under a banner glides down when it arrives, and back up when it goes. In one jump, a thumb on its way
+ * to a vote would land on another song. */
+export function useGlide(room: RefObject<HTMLElement | null>, loaded: boolean) {
+  const was = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const box = room.current;
+    if (!box || !loaded) return;
+    const banners = box.querySelector<HTMLElement>(":scope > .g-banners");
+    const h = banners?.offsetHeight ?? 0;
+    const from = (was.current ?? h) - h;
+    was.current = h;
+    if (!from || window.scrollY > 0 || calm()) return; // scrolled: the browser keeps the list where it is
+    // on a phone the tabs are fixed to the screen, so only the page above them moves
+    const parts = window.innerWidth < 900 ? [box.querySelector("main")] : Array.from(box.children).filter((el) => el !== banners);
+    for (const el of parts) el?.animate?.([{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 340, easing: EASE_OUT });
+  });
+}
+
+/** Two pictures of the same thing: `to` starts where `from` was and settles into its own place. */
+export function flyFrom(to: HTMLElement, from: { x: number; y: number; w: number }, w: number, duration: number) {
+  const r = to.getBoundingClientRect();
+  to.style.transformOrigin = "0 0";
+  return to.animate([{ transform: `translate(${from.x - r.left}px, ${from.y - r.top}px) scale(${from.w / w})` }, { transform: "none" }], {
+    duration,
+    easing: EASE_OUT,
   });
 }

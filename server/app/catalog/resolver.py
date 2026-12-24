@@ -14,7 +14,7 @@ from typing import Any
 from collections.abc import Callable
 
 from ..models import Track
-from ..textnorm import core_title, fold, primary_artist, similarity, split_artists
+from ..textnorm import core_title, fold, primary_artist, similarity, song_key, split_artists
 from .base import MusicCatalog, SpotifySource, VideoInfo
 from .links import LinkRef, find_link, parse_url
 from .matcher import Candidate, MatchResult, SourceTrack, choose
@@ -48,6 +48,8 @@ class TTLCache:
         return v[1]
 
     def set(self, key: Any, value: Any, ttl: float | None = None) -> None:
+        if value == []:
+            ttl = 20  # "nothing found" may only have been a hiccup: "Search again" should mean it
         self._d[key] = (time.time() + (ttl or self.ttl), value)
         self._d.move_to_end(key)
         while len(self._d) > self.maxsize:
@@ -78,6 +80,10 @@ def track_view(t: Track, ref: str | None = None) -> dict[str, Any]:
 def source_view(s: SourceTrack) -> dict[str, Any]:
     return {"ref": f"sp:{s.source_id}", "title": s.title, "artist": s.artist, "duration": s.duration,
             "video_id": None, "thumbnail": None}
+
+
+def _as_long(a: Track, b: Track) -> bool:
+    return not a.duration or not b.duration or abs(a.duration - b.duration) <= 6
 
 
 class Resolver:
@@ -182,8 +188,12 @@ class Resolver:
         return out[:limit]
 
     @staticmethod
-    def _song_key(t: Track) -> tuple[str, str]:
-        return fold(core_title(t.title)), fold(primary_artist(t.artist))
+    def _version_key(t: Track) -> tuple[str, str]:
+        """The whole title: in search a remix, a live cut and "(Taylor's Version)" are songs of their own."""
+        return fold(t.title), primary_artist(t.artist)
+
+    def _same_version(self, a: Track, b: Track) -> bool:
+        return self._version_key(a) == self._version_key(b) and _as_long(a, b)
 
     async def _search_both(self, query: str, limit: int) -> list[Track]:
         """Rank by the cloud server's search (a better popularity signal than an anonymous search here) but
@@ -193,17 +203,17 @@ class Resolver:
         srv, loc = await asyncio.gather(srv_t, loc_t, return_exceptions=True)
         srv = [] if isinstance(srv, BaseException) else srv
         loc = [] if isinstance(loc, BaseException) else loc
-        local_by_key: dict[tuple[str, str], Track] = {}
-        for c in loc:
-            if c.track.video_id not in self.unplayable:
-                local_by_key.setdefault(self._song_key(c.track), c.track)
+        here = [c.track for c in loc if c.track.video_id not in self.unplayable]
+        # the PC's own title for a song can differ a little: fine, unless that one is another of the results
+        spare = [u for u in here if not any(self._same_version(u, c.track) for c in srv)]
         out: list[Track] = []
         unmatched: list[int] = []
         for c in srv:
             t = c.track
             if t.video_id in self.unplayable:
                 continue
-            mine = local_by_key.get(self._song_key(t))
+            mine = next((u for u in here if self._same_version(u, t)), None) or next(
+                (u for u in spare if song_key(u.title, u.artist) == song_key(t.title, t.artist) and _as_long(u, t)), None)
             if mine is not None:
                 out.append(mine)
             else:
@@ -212,33 +222,21 @@ class Resolver:
 
         async def localize(i: int) -> None:
             t = out[i]
-            q = f"{core_title(t.title)} {primary_artist(t.artist)}"
+            q = f"{fold(t.title)} {primary_artist(t.artist)}"
             try:
                 cands = await self._cat("search_songs", q, 5, cache_key=("s", fold(q)))
             except LookupError_:
                 return
             for c in cands:
                 u = c.track
-                if (u.video_id not in self.unplayable and self._song_key(u) == self._song_key(t)
-                        and (not t.duration or not u.duration or abs(t.duration - u.duration) <= 6)):
+                if u.video_id not in self.unplayable and self._same_version(u, t):
                     out[i] = u
                     return
 
         await asyncio.gather(*(localize(i) for i in unmatched[:3]))
-        seen_ids = {t.video_id for t in out}
-        seen_keys = {self._song_key(t) for t in out}
-        for c in loc:
-            t = c.track
-            if t.video_id in self.unplayable or t.video_id in seen_ids or self._song_key(t) in seen_keys:
-                continue
-            out.append(t)
-            seen_ids.add(t.video_id)
-            seen_keys.add(self._song_key(t))
-        # the same song can appear twice after localizing: keep the first
-        uniq, ids = [], set()
-        for t in out:
-            if t.video_id not in ids:
-                ids.add(t.video_id)
+        uniq: list[Track] = []
+        for t in out + here:  # two rows nobody could tell apart are one song
+            if not any(t.video_id == u.video_id or self._same_version(t, u) for u in uniq):
                 uniq.append(t)
         return uniq
 

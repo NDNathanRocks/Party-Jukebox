@@ -265,7 +265,7 @@ class Party:
             g = e.guests.get(c.guest_id or "")
             st["me"] = ({"name": g.name, "muted": g.muted, "banned": g.banned,
                          "waiting": len(e.waiting_for(g.id))} if g else None)
-            st["player"] = {"online": self.conductor.ready}
+            st["player"] = {"online": self.conductor.ready, "host_paused": self.conductor.host_paused}
             return st
         st = e.public_state(host=c.role == "host")
         st["player"] = self.conductor.status()
@@ -634,10 +634,11 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         try:
             res = await _add_ref("host", body.ref, as_host=True)
         except RuleError as e:
-            if e.extra.get("item_id") not in E.queue:
+            there = next((q for q in E._all_pending() if q.id == e.extra.get("item_id")), None)
+            if not there:
                 raise
-            res = {"kind": "added", "ok": True, "item_id": e.extra["item_id"]}  # a guest's already: move it up
-        if res.get("item_id"):
+            res = {"kind": "added", "ok": True, "item_id": there.id, "title": there.track.title}  # move it up
+        if res.get("item_id") in E.queue:  # (if not, it's lined up already)
             E.move_to_top(res["item_id"])
             party.hub.notify()
         return res
@@ -736,6 +737,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         party.home.add(client_ip(ws, cfg.on_render))
         await party.link.attach(ws, hello)
         party.last_hint = None  # resend the offline hint to the new connection
+        party.last_snapshot_version = -1  # now, not at the next change: the line may be gone by then
         party.last_filler_sig = None  # and the full filler with the next snapshot
         log.info("agent connected: %s", {k: hello.get(k) for k in ("agent_version", "player", "player_connected")})
         snap = hello.pop("snapshot", None)
@@ -745,6 +747,7 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         if snap and (empty or (not party.had_agent and _backup_age(snap) < BACKUP_FRESH)):
             try:
                 E.recover(snap)
+                party.conductor.match_filler()
                 log.info("restored party from agent snapshot (%d guests, %d queued)", len(E.guests), len(E.queue))
             except Exception:  # noqa: BLE001
                 log.exception("snapshot restore failed")

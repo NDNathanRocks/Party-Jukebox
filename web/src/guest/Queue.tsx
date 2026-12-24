@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { IconDown, IconUp } from "../shared/icons";
-import { fmtTime, plural, type Votes } from "../shared/logic";
+import { fmtTime, plural, whyHere, type Votes } from "../shared/logic";
 import { calm, useFlip, useKick } from "../shared/motion";
 import type { PartyState, QueueItem, RecentSong } from "../shared/types";
 import { Art, Record, StripSkeletons } from "../shared/ui";
@@ -18,6 +18,14 @@ interface Props {
 
 export function QueueView({ st, votes, fresh, onSettled, onVote, onAdd }: Props) {
   const list = useRef<HTMLOListElement>(null);
+  const tapped = useRef("");
+  // Rows still sliding past each other don't take votes, except the one being tapped: the tap was meant for
+  // whatever was there a moment ago.
+  const vote: Props["onVote"] = (q, v) => {
+    if (q.id !== tapped.current && list.current?.querySelector(`[data-flip="${CSS.escape(q.id)}"][data-moving]`)) return;
+    tapped.current = q.id;
+    onVote(q, v);
+  };
   useFlip(list, st?.queue.map((q) => q.id).join() ?? "");
   const here = !!fresh && !!st?.queue.some((q) => q.id === fresh);
   useEffect(() => {
@@ -51,7 +59,7 @@ export function QueueView({ st, votes, fresh, onSettled, onVote, onAdd }: Props)
       {st.queue.length > 1 && <p className="g-hint">Votes decide the order, and everyone gets a turn.</p>}
       <ol className="strips" ref={list} onAnimationEnd={(e) => e.animationName === "settle" && onSettled()}>
         {st.queue.map((q, i) => (
-          <QueueStrip key={q.id} q={q} pos={i + 1} my={votes[q.id]?.value ?? q.my_vote ?? 0} fresh={q.id === fresh} canDown={st.rules.allow_downvotes} onVote={onVote} />
+          <QueueStrip key={q.id} q={q} pos={i + 1} my={votes[q.id]?.value ?? q.my_vote ?? 0} fresh={q.id === fresh} canDown={st.rules.allow_downvotes} note={whyHere(st.queue, i)} onVote={vote} />
         ))}
       </ol>
       <RecentList recent={st.recent} />
@@ -59,7 +67,7 @@ export function QueueView({ st, votes, fresh, onSettled, onVote, onAdd }: Props)
   );
 }
 
-function QueueStrip({ q, pos, my, fresh, canDown, onVote }: { q: QueueItem; pos: number; my: number; fresh: boolean; canDown: boolean; onVote: Props["onVote"] }) {
+function QueueStrip({ q, pos, my, fresh, canDown, note, onVote }: { q: QueueItem; pos: number; my: number; fresh: boolean; canDown: boolean; note: string; onVote: Props["onVote"] }) {
   const score = q.score - (q.my_vote ?? 0) + my;
   const fixed = q.locked || q.filler;
   const count = useRef<HTMLSpanElement>(null);
@@ -77,10 +85,10 @@ function QueueStrip({ q, pos, my, fresh, canDown, onVote }: { q: QueueItem; pos:
           {who && (
             <>
               <b>{who}</b>
-              {q.artist ? " · " : ""}
+              {note || q.artist ? " · " : ""}
             </>
           )}
-          {q.artist}
+          {note ? <span className="strip-why">{note}</span> : q.artist}
           {!who && q.filler && " · party playlist"}
         </div>
       </div>

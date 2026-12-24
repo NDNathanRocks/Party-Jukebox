@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../shared/api";
-import { addToCard, fmtTime, names, type AddedCard } from "../shared/logic";
+import { addToCard, fmtTime, names, whyHere, type AddedCard } from "../shared/logic";
 import { Garland } from "../shared/Garland";
+import { IconPause } from "../shared/icons";
 import { estPosition, useLive } from "../shared/live";
 import { Qr } from "../shared/Qr";
 import type { Media, NowPlaying, PartyEvent, PosMsg, QueueItem, TvStatus } from "../shared/types";
-import { useFlip, useKick } from "../shared/motion";
+import { calm, EASE_OUT, useFlip, useKick } from "../shared/motion";
 import { Art, Record } from "../shared/ui";
 import { Ambient } from "./Ambient";
 import { Lyrics } from "./Lyrics";
@@ -26,7 +27,8 @@ interface Floater {
   x: number; // % across the screen
 }
 
-const SPOTLIGHT_MS = 5200;
+const SPOTLIGHT_MS = 5400;
+const LANDING_MS = 1050; // the end of it: the card goes, the record lands in its place, the room comes back
 const MAX_FLOATERS = 18; // a phone-mashing room must not bog the TV down
 
 export default function Tv() {
@@ -196,7 +198,7 @@ export default function Tv() {
   };
 
   return (
-    <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}${st?.announcement ? " announcing" : ""}`} onDoubleClick={enterFullscreen}>
+    <div className={`tv mode-${mode} lyr-${size}${videoOn ? " has-video" : ""}${st?.announcement ? " announcing" : ""}${np && !playing ? " paused" : ""}`} onDoubleClick={enterFullscreen}>
       {/* background: ambient art, then the synced music video on top */}
       <Ambient src={np?.thumbnail} />
       <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getVideoPos} playing={playing} enabled={showVideo} onShowing={setVideoOn}
@@ -211,6 +213,16 @@ export default function Tv() {
           {showLyrics && (
             <div className="tv-lyrics-wrap">
               <Lyrics media={media} videoId={np?.video_id ?? null} getPos={getLyricsPos} duration={np?.duration ?? 0} big={mode === "lyrics"} />
+            </div>
+          )}
+
+          {np && !playing && (
+            <div className="tv-paused" role="status">
+              <IconPause />
+              <div>
+                <b>Paused</b>
+                {st?.player.host_paused && <span>The host will start the music again soon.</span>}
+              </div>
             </div>
           )}
 
@@ -230,17 +242,10 @@ export default function Tv() {
       )}
 
       {st?.rules.christmas_only && <div className="tv-ribbon">Christmas songs only tonight</div>}
-      {st?.announcement && <div className="tv-announce">{st.announcement}</div>}
+      {st?.announcement && <div className={`tv-announce${st.announcement.length > 50 ? " long" : ""}`}>{st.announcement}</div>}
 
       {pick && (
-        <div key={pick.id} className="tv-spot" role="status">
-          <Record id={String(pick.id)} src={pick.e.thumbnail ?? (np?.title === pick.e.title ? np.thumbnail : null)} spinning />
-          <div className="tv-spot-strip">
-            <p>{pick.e.by}'s pick</p>
-            <h2>{pick.e.title}</h2>
-            {pick.e.artist && <p>{pick.e.artist}</p>}
-          </div>
-        </div>
+        <Spotlight key={pick.id} id={String(pick.id)} e={pick.e} thumbnail={pick.e.thumbnail ?? (np?.title === pick.e.title ? np.thumbnail : null)} />
       )}
 
       <div className="tv-floaters" aria-hidden>
@@ -300,6 +305,44 @@ export default function Tv() {
   );
 }
 
+/** A guest's song starts: their record takes the screen. Then the card goes, the record flies down to its place in
+ * the bar, and only then does the room come back, so two sets of words are never on top of each other. */
+function Spotlight({ id, e, thumbnail }: { id: string; e: PartyEvent; thumbnail?: string | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (calm()) return;
+    const t = setTimeout(() => {
+      const [back, disc, strip] = [".tv-spot-back", ".record", ".tv-spot-strip"].map((s) => box.current?.querySelector<HTMLElement>(s));
+      const home = document.querySelector<HTMLElement>(".tv-np .record, .tv-info-now .record");
+      const keep = { easing: EASE_OUT, fill: "forwards" as const };
+      strip?.animate([{ opacity: 1 }, { opacity: 0, transform: "translateX(3vw)" }], { ...keep, duration: 240 });
+      if (disc && home) {
+        const [a, b] = [disc.getBoundingClientRect(), home.getBoundingClientRect()];
+        disc.style.transformOrigin = "0 0";
+        disc.animate([{ transform: "none" }, { transform: `translate(${b.left - a.left}px, ${b.top - a.top}px) scale(${b.height / a.height})` }], {
+          ...keep,
+          duration: 640,
+          delay: 100,
+          easing: "cubic-bezier(0.65, 0, 0.35, 1)",
+        });
+      }
+      back?.animate([{ opacity: 1 }, { opacity: 0 }], { ...keep, duration: 380, delay: 620 });
+    }, SPOTLIGHT_MS - LANDING_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="tv-spot" role="status" ref={box}>
+      <div className="tv-spot-back" />
+      <Record id={id} src={thumbnail} spinning />
+      <div className="tv-spot-strip">
+        <p>{e.by}'s pick</p>
+        <h2>{e.title}</h2>
+        {e.artist && <p>{e.artist}</p>}
+      </div>
+    </div>
+  );
+}
+
 function Score({ n }: { n: number }) {
   const el = useRef<HTMLSpanElement>(null);
   useKick(el, n, { transform: "scale(1.5)" }, 500);
@@ -318,7 +361,7 @@ function UpNext({ items }: { items: QueueItem[] }) {
     <div className="tv-next">
       <h2>Up next</h2>
       <ol className="strips" ref={list}>
-        {items.map((q) => (
+        {items.map((q, i) => (
           <li key={q.id} data-flip={q.id} className={`strip${q.locked ? " lit" : ""}${q.filler ? " house" : ""}`}>
             <span className="strip-art">
               <Art src={q.thumbnail} />
@@ -328,7 +371,7 @@ function UpNext({ items }: { items: QueueItem[] }) {
               <div className="strip-sub">
                 {q.added_by && <b>{q.added_by}</b>}
                 {q.added_by && q.artist ? " · " : ""}
-                {q.artist}
+                {whyHere(items, i) || q.artist}
               </div>
             </div>
             {!q.locked && !q.filler && <Score n={q.score} />}
@@ -394,7 +437,7 @@ function InfoMode({ joinUrl, upNext, np, playing }: { joinUrl: string; upNext: Q
             <div>
               <div className="tv-np-title">{np.title}</div>
               <div className="tv-np-artist">
-                {np.artist}
+                {playing ? np.artist : "Paused"}
                 {np.added_by && <b>{np.added_by}'s pick</b>}
               </div>
             </div>

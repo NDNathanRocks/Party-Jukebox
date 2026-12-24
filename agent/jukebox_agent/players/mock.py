@@ -34,7 +34,7 @@ class MockPlayer:
         self.cur: dict[str, Any] | None = None
         self.pos = 0.0
         self.playing = False
-        self.vol = 70
+        self.vol: int | None = 70
         self._emit: Emit | None = None
         self._down_until = 0.0
         self.log: list[tuple[float, str, str]] = []  # (time, event, video_id)

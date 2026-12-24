@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LINK_RE, addToCard, etaLabel, etaMinutes, fmtTime, names, plural, positionAt, settleVotes } from "../src/shared/logic.ts";
+import { LINK_RE, addToCard, etaLabel, etaMinutes, fmtTime, names, plural, positionAt, settleVotes, whyHere } from "../src/shared/logic.ts";
 
 test("times read like a player's", () => {
   assert.equal(fmtTime(65.9), "1:05");
@@ -52,4 +52,17 @@ test("a burst of new songs shares one card on the TV", () => {
   assert.equal(c.n, 4);
   assert.equal(names(c.who), "Ana and 2 others");
   assert.equal(names(["Ana", "Ben"]), "Ana and Ben");
+});
+
+test("a song that isn't where its votes would put it says why", () => {
+  const q = (added_by: string, score: number, more = {}) => ({ added_by, score, ...more }) as never;
+  const queue = [q("Ana", 0, { locked: true }), q("Ben", 2), q("Cleo", 1, { mine: true }), q("Ana", 3), q("Dora", 1), q("", 9, { filler: true })];
+  assert.equal(whyHere(queue, 0), ""); // already next
+  assert.equal(whyHere(queue, 1), ""); // more votes than what follows
+  assert.equal(whyHere(queue, 3), "after your turn");
+  assert.equal(whyHere([queue[0], queue[1], queue[3]], 2), "after Ben's turn");
+  assert.equal(whyHere(queue, 4), ""); // a tie: the earlier add goes first
+  assert.equal(whyHere(queue, 5), "");
+  const moved = [q("Ben", 0, { pinned: true }), q("Ana", 3)];
+  assert.deepEqual([whyHere(moved, 0), whyHere(moved, 1)], ["moved up by the host", ""]);
 });

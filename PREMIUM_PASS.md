@@ -60,6 +60,12 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B33 | P2 | `engine.py`, `hub.py` | With 40 phones and 200 songs each push took 94 ms, and a long playlist froze the server for 0.4 s (on this PC) | Work the queue out once per change (11 ms, 5 ms) | fixed |
 | B34 | P2 | `resolver.py` | On a small server ten guests searching at once waited up to 14 s for each other | Own thread pool; identical searches share one lookup | fixed |
 | B35 | P3 | several | Two agents running kept throwing each other out; a slow host phone was signed out; a 100% skip threshold could never pass; a live stream never ends; a missing script was answered with the page; more than 20 picks failed; "Play next" refused a song already queued; player events waited on a dying connection; a slow reply could undo newer state; the TV tried YouTube only once | Each fixed, with a test where the server or agent was at fault | fixed |
+| B36 | P2 | `engine.py`, `conductor.py` | A guest adding the playlist song that was already lined up made it repeat all night; skip, ban and restart didn't help. The same could happen after a restart, or with a playlist of one song | The lined-up song becomes theirs; the song that's on is never queued behind itself; a song starting over counts as a new turn | fixed |
+| B37 | P2 | `resolver.py`, `textnorm.py` | With the party PC connected, search showed one version of each song and hid others ("Stay with Me" behind "Stay") | Versions are compared by full title and length; "with" is part of a title unless it's a credit | fixed |
+| B38 | P3 | `engine.py` | A lined-up playlist song wasn't shown once a guest added something, so phones named the wrong next song | It's listed first | fixed |
+| B39 | P3 | `main.py`, `agent.py` | A restarted agent didn't know the next songs until something changed; a song starting during its hello was lost | Told at once; nothing is sent past the hello | fixed |
+| B40 | P3 | `conductor.py` | Pause pressed during a skip was undone | Paused again once the song has started | fixed |
+| B41 | P3 | several | "undefined plays next" on the host page; fast taps on the timing buttons got lost; a Spotify playlist stopped filling after a restart; an empty search answer was kept for an hour | The title is sent; taps add up; it carries on; kept for 20 s | fixed |
 | S12 | P2 | `main.py` | Changing the host PIN signed nobody out for up to 3 days | The PIN is part of the login's signature | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |
@@ -89,6 +95,13 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | U15 | P3 | guest, TV | An announcement couldn't be put away, and sat on the lyrics | A close button on phones; the lyrics move down on the TV. It stays until the host takes it down, and the host page now says so | fixed |
 | U16 | P3 | guest | Why the queue is in that order wasn't clear; your own skip vote barely showed; a phone on its side showed no song | One line of explanation; a lit key; a flat header | fixed |
 | U17 | P3 | host | The guest list looked cut off; two guests with one name looked the same; an unset volume read 70% | "Show all"; when they joined; "Unchanged" on a dimmed slider | fixed |
+| U18 | P2 | TV, guest | Nothing said the music was paused | "Paused" on the TV, and in the phone's header in place of Skip | fixed |
+| U19 | P2 | `Queue.tsx`, `Tv.tsx` | The order could contradict the votes with no reason given | The row says why: "after Ana's turn", "moved up by the host" | fixed |
+| U20 | P2 | guest, TV | A banner made the list jump under your thumb; the TV's lyrics jumped too | The page glides (340 ms); a row that is moving takes no vote meant for another | fixed |
+| U21 | P2 | `Tv.tsx` | The record moment ended in a blur of card, lyrics and queue | The card goes, the record lands in its place, then the room comes back | fixed |
+| U22 | P2 | guest | Your own song starting was a plain message | The record flies from the queue into the header, and a lit card with the record says it's on | fixed |
+| U23 | P3 | guest | The "Added" message covered the new song; a short screen left no room for results; My songs said "none" while yours played; Remove couldn't be undone | Room to scroll; no reactions while searching; "Playing now"; Undo | fixed |
+| U24 | P3 | TV, host | The TV announcement was small; the host's volume was unknown until set | Twice the size; the player reports its volume | fixed |
 
 S01 still needs the owner: set a new `HOST_PIN` on Render.
 

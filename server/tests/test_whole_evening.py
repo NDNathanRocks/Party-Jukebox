@@ -133,7 +133,7 @@ async def test_after_a_restart_while_paused_play_brings_the_song_back(rig):
     async with httpx.AsyncClient(base_url=rig.url) as c:
         await one_song_playing(rig, c)
         await c.post("/api/host/player", json={"action": "pause"}, headers=await host_headers(c))
-        await wait_for(lambda: rig.party.last_snapshot_version == rig.party.engine.version, msg="backed up")
+        await wait_for(lambda: (rig.agent.load_snapshot() or {}).get("host_paused"), msg="backed up")
     await rig.stop_agent()
     await wait_for(lambda: not rig.party.link.connected, msg="agent gone")
     await rig.stop_server()

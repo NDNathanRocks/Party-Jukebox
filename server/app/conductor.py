@@ -49,7 +49,7 @@ class Conductor:
         self._pausing = False  # a Pause is on its way to the player
         self.empty_since: float | None = None  # the player says it has no song loaded (it was restarted)
         self.was_playing = False  # the player went away mid-song: it should be playing when it's back
-        self.volume: int | None = None  # what the host last set (the player doesn't tell us)
+        self.volume: int | None = None  # as the player reports it, or as the host last set it
         self.media: dict[str, Any] = {}  # media for the current track (lyrics, video)
         self.media_cache: dict[str, dict[str, Any]] = {}
         self._swaps: dict[str, int] = {}  # queue item id -> unplayable swaps so far
@@ -112,6 +112,9 @@ class Conductor:
             self._heard_from_player(bool(msg.get("is_playing", True)))
         elif t == "position":
             np = self.engine.now_playing
+            if np and self._started_over(np.track.video_id, float(msg.get("position") or 0)):
+                await self.on_track({**np.track.to_dict(), **msg, "type": "track"})
+                return
             prev = np.is_playing if np else None
             playing = msg.get("is_playing")
             self.engine.update_position(float(msg.get("position") or 0),
@@ -126,6 +129,9 @@ class Conductor:
                 await self.emit({"type": "pos", "video_id": np.track.video_id, "position": np.position,
                                  "position_at": np.position_at, "is_playing": np.is_playing,
                                  "server_time": self.clock()}, ("tv", "host"))
+        elif t == "volume":
+            self.volume = max(0, min(100, int(msg.get("volume") or 0)))
+            self.notify()
         elif t == "video_pairs":
             await self.on_video_pairs(msg.get("items") or [])
         elif t == "stopped":
@@ -164,8 +170,16 @@ class Conductor:
 
     def _resumed_there(self) -> None:
         """Someone pressed play on the party PC itself: the host's pause is over."""
-        if self.host_paused and not self._pausing:
+        if self.host_paused and not self._pausing and not self._busy.locked():  # (busy: we pressed it ourselves)
             self.host_paused = False
+
+    def _started_over(self, vid: str, position: float) -> bool:
+        """The song that's on was also next (a playlist of one song, say) and has begun again: a new turn, not
+        the same one announced twice."""
+        np, E = self.engine.now_playing, self.engine
+        nxt = E.locked_next.track if E.locked_next else E.locked_filler
+        return bool(np and nxt and np.track.video_id == vid == nxt.video_id
+                    and self.estimated_position(np) - position > 10)
 
     async def on_video_pairs(self, items: list[dict[str, Any]]) -> None:
         """Pear's signed-in queue told us which official video YTM pairs with each song."""
@@ -205,7 +219,7 @@ class Conductor:
         if not vid:
             return
         np = self.engine.now_playing
-        if np and np.track.video_id == vid:
+        if np and np.track.video_id == vid and not self._started_over(vid, float(msg.get("position") or 0)):
             # Same track re-announced (e.g. agent reconnect): just sync position.
             was = np.is_playing
             self.engine.update_position(float(msg.get("position") or 0), msg.get("is_playing", True))
@@ -382,13 +396,25 @@ class Conductor:
                 return False
             np = self.engine.now_playing
             # The player may report the track start before the ack arrives.
-            self.handed = None if (np and np.track.video_id == track.video_id) else track.video_id
+            started = np and np.track.video_id == track.video_id and (
+                action == "play_now" or np.started_at >= self.last_cmd_at)
+            self.handed = None if started else track.video_id
             self.handed_track = track
             self.handed_at = self.clock()
             self.last_error = ""
             self.fail_streak = 0
             self.notify()
+            if action == "play_now" and self.host_paused:
+                self._spawn(self._pause_again())
             return True
+
+    async def _pause_again(self) -> None:
+        """Pause was pressed while this song was being started, and starting it pressed play."""
+        try:
+            await self.player_cmd("pause")
+        except RuleError:
+            self.host_paused = False  # it plays on: don't let the party believe otherwise
+            self.notify()
 
     async def _on_unplayable(self, track: Track) -> None:
         """The player can't play this upload where it is (usually a region block). Swap every queued copy for
@@ -601,25 +627,31 @@ class Conductor:
             return {"name": self.engine.filler.name, "count": len(self.engine.filler.tracks)}
         items = list(res["items"])
         random.shuffle(items)
-        if self._filler_task:
-            self._filler_task.cancel()
         if not only_if_empty:
             self.engine.host_set.add("filler")
         f = self.engine.filler
         f.name, f.source_url, f.index = res["name"], url, 0
         f.tracks = [Track.from_dict(i) for i in items if i.get("video_id")]
-        pending = [i for i in items if not i.get("video_id")]
-        if pending:
-            self._filler_task = asyncio.create_task(self._match_filler(pending, url))
+        f.pending = [i for i in items if not i.get("video_id")]
+        self.match_filler()
         self.engine._changed()
         self.notify()
         return {"name": res["name"], "count": len(items)}
+
+    def match_filler(self) -> None:
+        """Look up the playlist's Spotify songs, or carry on where a restart cut it off."""
+        if self._filler_task:
+            self._filler_task.cancel()
+        f = self.engine.filler
+        if f.pending and self.resolver:
+            self._filler_task = asyncio.create_task(self._match_filler(list(f.pending), f.source_url))
 
     async def _match_filler(self, items: list[dict[str, Any]], url: str) -> None:
         assert self.resolver
         for i in items:
             if self.engine.filler.source_url != url:
                 return  # another playlist took over (the host's choice, or a restored backup)
+            self.engine.filler.pending = [p for p in self.engine.filler.pending if p != i]
             try:
                 src = SourceTrack(title=i["title"], artists=[a.strip() for a in i["artist"].split(",")],
                                   duration=i.get("duration") or 0, source_id=i["ref"][3:])

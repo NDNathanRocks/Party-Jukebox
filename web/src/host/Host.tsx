@@ -299,7 +299,7 @@ function Transport({ st, offset, call }: P & { offset: number }) {
           onKeyUp={setVolume}
           onBlur={setVolume}
         />
-        <output>{drag ?? known ?? "Unchanged"}</output>
+        <output>{drag ?? known ?? ""}</output>
       </label>
     </Card>
   );
@@ -540,22 +540,34 @@ interface NudgeProps {
   onChange: (v: number) => void;
 }
 function Nudge({ label, value, min, max, less, more, text, onChange }: NudgeProps) {
-  const step = (d: number) => onChange(Math.max(min, Math.min(max, Math.round((value + d) * 4) / 4)));
+  // Quick taps add up: each counts from the last one, not from what the server has said so far.
+  const [sent, setSent] = useState<number | null>(null);
+  useEffect(() => {
+    if (sent === null) return;
+    const t = setTimeout(() => setSent(null), value === sent ? 0 : 3000);
+    return () => clearTimeout(t);
+  }, [sent, value]);
+  const now = sent ?? value;
+  const put = (v: number) => {
+    setSent(v);
+    onChange(v);
+  };
+  const step = (d: number) => put(Math.max(min, Math.min(max, Math.round((now + d) * 4) / 4)));
   return (
     <div className="h-nudge" role="group" aria-label={`${label} timing`}>
       <span>
         {label}
-        <output>{text(value)}</output>
+        <output>{text(now)}</output>
       </span>
-      {value !== 0 && (
-        <button className="h-link" onClick={() => onChange(0)} aria-label={`Reset ${label.toLowerCase()}`}>
+      {now !== 0 && (
+        <button className="h-link" onClick={() => put(0)} aria-label={`Reset ${label.toLowerCase()}`}>
           Reset
         </button>
       )}
-      <button className="h-act" onClick={() => step(-0.25)} disabled={value <= min}>
+      <button className="h-act" onClick={() => step(-0.25)} disabled={now <= min}>
         {less}
       </button>
-      <button className="h-act" onClick={() => step(0.25)} disabled={value >= max}>
+      <button className="h-act" onClick={() => step(0.25)} disabled={now >= max}>
         {more}
       </button>
     </div>

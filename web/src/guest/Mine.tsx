@@ -24,7 +24,9 @@ export function MineView({ st, offset, onErr, say, onAdd, me, onRename }: Props)
     setBusy(q.id);
     try {
       await api("/api/remove", { body: { item_id: q.id } });
-      say(`Removed "${q.title}".`);
+      say(`Removed "${q.title}".`, "ok", {
+        undo: () => void api("/api/add", { body: { ref: `yt:${q.video_id}` } }).catch(onErr),
+      });
     } catch (e) {
       onErr(e);
     } finally {
@@ -32,11 +34,29 @@ export function MineView({ st, offset, onErr, say, onAdd, me, onRename }: Props)
     }
   };
   const mine = st?.queue.flatMap((q, i) => (q.mine ? [{ q, i }] : [])) ?? [];
+  const on = st?.now_playing?.mine ? st.now_playing : null;
   return (
     <>
       <Name me={me} onErr={onErr} onRename={onRename} />
+      {on && (
+        <div className="strip lit g-mine-on">
+          <span className="strip-art">
+            <Art src={on.thumbnail} />
+          </span>
+          <div className="strip-text">
+            <div className="strip-title">{on.title}</div>
+            <div className="strip-sub">
+              <b>Playing now</b>
+            </div>
+          </div>
+        </div>
+      )}
       {!st ? (
         <StripSkeletons n={3} />
+      ) : !mine.length && on ? (
+        <button className="btn ghost g-wide" onClick={onAdd}>
+          Add another song
+        </button>
       ) : !mine.length ? (
         <div className="g-empty">
           <Record id="none" spinning={false} />

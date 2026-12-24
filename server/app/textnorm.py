@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 _BRACKETS = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
-_FEAT = re.compile(r"\s+(feat\.?|ft\.?|featuring|with)\s+.*$", re.I)
+_FEAT = re.compile(r"\s+(feat\.?|ft\.?|featuring|-\s+with)\s+.*$", re.I)  # not a bare "with": "Stay with Me"
 _DASH_SUFFIX = re.compile(
     r"\s+-\s+(.*?(remaster|version|edit|mix|mono|stereo|single|live|from|acoustic|radio|bonus|deluxe|anniversary).*)$",
     re.I,

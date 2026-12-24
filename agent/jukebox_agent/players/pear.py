@@ -125,6 +125,7 @@ class PearPlayer:
         self._track: dict[str, Any] | None = None
         self._pos_at = time.time()
         self._lost_at: float | None = None
+        self.vol: int | None = None
         self._changed = asyncio.Event()
         self._last_video: str | None = None
         self._emit: Emit | None = None
@@ -208,7 +209,10 @@ class PearPlayer:
         positions on play/pause. So the clock starts at VIDEO_CHANGED and Pear's numbers only move it when
         they disagree by more than JUMP seconds (a real seek or a stall), never for rounding noise.
         """
-        t = m.get("type")
+        t, vol = m.get("type"), m.get("volume")
+        if isinstance(vol, (int, float)) and int(vol) != self.vol:
+            self.vol = int(vol)
+            await emit({"type": "volume", "volume": self.vol})
         if t == "PLAYER_INFO" and not m.get("song"):
             self._track = self._last_video = None  # just started, nothing loaded
             await emit({"type": "empty"})

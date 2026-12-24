@@ -192,6 +192,8 @@ class Agent:
                     open_timeout=60,  # free-tier server may be waking up
                     ping_interval=20, ping_timeout=30, max_size=8 * 1024 * 1024,
                 ) as ws:
+                    # From here on nothing the player says is lost: it waits until the hello is out.
+                    self.ws, self._out = ws, asyncio.Queue()
                     cur = self.player.current()
                     now_id = cur["video_id"] if cur else None
                     hello = {"type": "hello", "agent_version": VERSION, "player": self.player.name,
@@ -200,11 +202,13 @@ class Agent:
                              "snapshot": self.load_snapshot(),
                              "played_offline": self.played_unreported(now_id)}
                     await ws.send(json.dumps(hello))
-                    self.ws, self._out = ws, asyncio.Queue()
                     writer = asyncio.create_task(self._write())
                     self.server_connected = True
                     backoff = 1.0
                     log.info("connected to server %s", self.server)
+                    if self.player.vol is not None:
+                        await self.emit({"type": "volume", "volume": self.player.vol})
+                    cur = self.player.current()  # as it is now, not as it was before the hello
                     if cur and self.player.connected:
                         await self.emit(cur)
                     async for raw in ws:

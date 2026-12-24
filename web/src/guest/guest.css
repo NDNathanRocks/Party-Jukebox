@@ -109,6 +109,20 @@
   background: var(--gold-deep);
   opacity: 0.35;
 }
+.g-skip.paused {
+  justify-items: center;
+  border-color: var(--gold-line);
+  color: var(--butter);
+}
+.g-np-new {
+  animation: g-np-new 420ms var(--ease);
+}
+@keyframes g-np-new {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
 .g-react {
   display: flex;
   gap: 6px;
@@ -167,7 +181,7 @@
   padding: var(--s-3) var(--s-3) 0;
 }
 .g-banner {
-  animation: g-view 220ms var(--ease);
+  animation: g-view 220ms var(--ease) 90ms backwards; /* once the page has moved out of the way */
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -200,7 +214,7 @@
 .g-main {
   max-width: 680px;
   margin: 0 auto;
-  padding: var(--s-4) var(--s-3) var(--s-5);
+  padding: var(--s-4) var(--s-3) 96px; /* the last song can scroll clear of a message */
 }
 .g-view {
   animation: g-view 220ms var(--ease);
@@ -412,6 +426,12 @@
 }
 
 /* ---------- my songs ---------- */
+.g-mine-on {
+  margin-bottom: var(--s-3);
+}
+.g-wide {
+  width: 100%;
+}
 .g-me {
   display: flex;
   align-items: center;
@@ -522,6 +542,44 @@
   overflow-wrap: anywhere;
   box-shadow: var(--e-3);
   animation: g-rise 320ms var(--ease);
+}
+.g-notice button {
+  min-height: 44px;
+  margin: -13px -10px -13px var(--s-2);
+  padding: 0 10px;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  pointer-events: auto;
+}
+/* your song is on: the TV's record moment, on your own phone */
+.g-on-now {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: min(420px, 100%);
+  padding: var(--s-3);
+  background: linear-gradient(var(--paper-hi), var(--paper-lit));
+  color: var(--ink);
+  box-shadow: 0 0 0 3px var(--gold), 0 0 44px var(--gold-line), var(--e-3);
+  animation: g-on-now 620ms var(--ease);
+}
+.g-on-now .record {
+  --size: 76px;
+}
+.g-on-now p {
+  font-size: var(--t-sm);
+  font-weight: 800;
+  color: var(--print);
+}
+.g-on-now b {
+  font: 400 var(--t-lg) / 1.2 var(--serif);
+}
+@keyframes g-on-now {
+  from {
+    transform: translateY(70px) rotate(-2.5deg) scale(0.92);
+    opacity: 0;
+  }
 }
 .g-notice.warn {
   background: var(--alert);
@@ -866,5 +924,23 @@
   }
   .g-tab .g-badge {
     position: static;
+  }
+}
+
+@media (max-width: 899px) {
+  /* searching: the room goes to the results */
+  .g-app[data-tab="add"] .g-react {
+    display: none;
+  }
+}
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 899px) {
+  .g-app[data-tab="add"] .g-stage {
+    grid-template-columns: 1fr;
+  }
+}
+/* a very short window, such as a phone with its keyboard open: the header scrolls away */
+@media (max-height: 560px) and (max-width: 899px) {
+  .g-stage {
+    position: relative;
   }
 }

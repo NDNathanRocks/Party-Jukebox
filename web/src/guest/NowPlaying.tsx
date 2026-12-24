@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../shared/api";
 import { useTick } from "../shared/hooks";
+import { IconPause } from "../shared/icons";
 import { estPosition } from "../shared/live";
 import { fmtTime } from "../shared/logic";
 import type { PartyState } from "../shared/types";
@@ -55,28 +56,38 @@ export function NowPlaying({ st, offset, onErr, say }: { st: PartyState | null; 
       setBusy(false);
     }
   };
+  const paused = !!st.player.host_paused;
   const share = np.skip_needed ? Math.min(1, np.skip_votes / np.skip_needed) : 0;
   return (
     <div className="g-np">
       <Record id={np.video_id ?? np.title} src={np.thumbnail} spinning={np.is_playing} />
-      <div className="g-np-text">
+      <div className="g-np-text g-np-new" key={np.video_id}>
         <h2 className="g-np-title">{np.title}</h2>
-        <p className="g-np-sub">{np.artist}</p>
+        <p className="g-np-sub">{paused ? "Paused by the host" : np.artist}</p>
         {np.added_by && <p className="g-by">{np.mine ? "Your pick" : `${np.added_by}'s pick`}</p>}
       </div>
       <button
-        className={`g-skip${np.i_voted_skip ? " on" : ""}`}
+        className={`g-skip${paused ? " paused" : np.i_voted_skip ? " on" : ""}`}
         onClick={skip}
         aria-busy={busy}
-        disabled={busy}
+        disabled={busy || paused}
         aria-pressed={np.i_voted_skip}
       >
-        <i style={{ transform: `scaleX(${share})` }} />
-        <span>Skip</span>
-        <small>
-          {np.skip_votes} of {np.skip_needed}
-        </small>
-        <span className="sr-only">votes</span>
+        {paused ? (
+          <>
+            <IconPause size={22} />
+            <small>Paused</small>
+          </>
+        ) : (
+          <>
+            <i style={{ transform: `scaleX(${share})` }} />
+            <span>Skip</span>
+            <small>
+              {np.skip_votes} of {np.skip_needed}
+            </small>
+            <span className="sr-only">votes</span>
+          </>
+        )}
       </button>
       <div className="g-progress">
         <span className="sr-only">

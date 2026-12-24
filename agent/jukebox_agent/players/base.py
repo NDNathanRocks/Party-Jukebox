@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 #   {"type": "player_status", "connected": bool}
 #   {"type": "empty"}  connected, but no song is loaded (just started)
 #   {"type": "track", "video_id", "title", "artist", "duration", "album", "thumbnail", "position", "is_playing"}
+#   {"type": "volume", "volume": int}
 #   {"type": "position", "position": float, "is_playing": bool, "seeked"?: bool}
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -19,6 +20,7 @@ class PlayerError(Exception):
 class Player(Protocol):
     name: str
     connected: bool
+    vol: int | None  # 0-100, once known
 
     async def run(self, emit: Emit) -> None:
         """Connect, keep reconnecting forever, and emit normalised events."""

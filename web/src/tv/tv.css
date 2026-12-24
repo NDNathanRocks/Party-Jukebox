@@ -93,8 +93,42 @@
   top: 10vh;
   bottom: 24vh;
 }
-.tv.announcing:not(.mode-info) .tv-lyrics-wrap {
-  top: 24vh; /* room for the announcement */
+.tv-lyrics-wrap {
+  transition: transform 700ms var(--ease), opacity 500ms;
+}
+.tv.announcing .tv-lyrics-wrap {
+  transform: translateY(8vh); /* room for the announcement */
+}
+.tv.paused .tv-lyrics-wrap {
+  opacity: 0;
+  transition-delay: 0.6s; /* not for the blink between two songs */
+}
+.tv-paused {
+  position: absolute;
+  left: 5vw;
+  top: 40vh;
+  display: flex;
+  align-items: center;
+  gap: 2.4vh;
+  animation: fade 500ms 0.6s backwards;
+}
+.tv-paused svg {
+  width: 11vh;
+  height: 11vh;
+  padding: 2.4vh;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--ink);
+}
+.tv-paused b {
+  display: block;
+  font: 400 8vh/1.1 var(--serif);
+  color: var(--frost);
+  text-shadow: 0 0.2vh 2vh var(--dark);
+}
+.tv-paused span {
+  font-size: 2.8vh;
+  font-weight: 600;
 }
 .tv-lyrics {
   position: absolute;
@@ -486,21 +520,24 @@
 .tv-announce {
   position: absolute;
   /* over the lyrics, never over the QR code */
-  top: 12.5vh;
+  top: 10vh;
   left: 5vw;
   right: 35vw;
   width: fit-content;
   margin: 0 auto;
   z-index: 3; /* a guest's record moment passes in front */
-  font: 400 3.6vh/1.15 var(--serif);
+  font: 400 6vh/1.12 var(--serif);
   text-align: center;
   text-wrap: balance;
   background: var(--red-deep);
   color: #fff;
-  padding: 1.3vh 2.8vh 1.5vh;
+  padding: 1.6vh 4vh 2vh;
   border-radius: 0.4vh;
   box-shadow: 0 2vh 5vh var(--dark);
   animation: np-in 0.7s var(--ease);
+}
+.tv-announce.long {
+  font-size: 4vh;
 }
 .tv.mode-info .tv-announce {
   top: auto;
@@ -599,13 +636,17 @@
   justify-content: center;
   gap: 1vw;
   padding: 8vh 6vw 4vh;
-  background: rgba(11, 31, 23, 0.93);
-  animation: spot 5.2s linear both;
+}
+.tv-spot-back {
+  position: absolute;
+  inset: 0;
+  background: var(--pine);
+  animation: fade 300ms;
 }
 .tv-spot .record {
   --size: 52vh;
   z-index: 1;
-  animation: spot-sleeve 5.2s both;
+  animation: spot-sleeve 940ms var(--ease) backwards;
 }
 .tv-spot .record-slide {
   animation: slide-out 1.3s var(--ease) 0.55s backwards;
@@ -619,7 +660,7 @@
   background: var(--paper);
   color: var(--ink);
   box-shadow: 0 3vh 8vh var(--dark);
-  animation: spot-strip 5.2s both;
+  animation: spot-strip 840ms var(--ease) 680ms backwards;
 }
 .tv-spot-strip::after {
   content: "";
@@ -652,41 +693,18 @@
   line-clamp: 3;
   overflow: hidden;
 }
-@keyframes spot {
-  0%,
-  100% {
-    opacity: 0;
-  }
-  6%,
-  90% {
-    opacity: 1;
-  }
-}
 @keyframes spot-sleeve {
-  0% {
+  from {
+    opacity: 0;
     transform: translateY(16vh) scale(0.8) rotate(-5deg);
-    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  18%,
-  86% {
-    transform: none;
-    animation-timing-function: cubic-bezier(0.7, 0, 0.84, 0);
-  }
-  100% {
-    /* back down to its place in the bar */
-    transform: translate(-22vw, 28vh) scale(0.36);
   }
 }
 @keyframes spot-strip {
-  0%,
-  13% {
+  from {
     transform: translateX(-9vw);
     clip-path: inset(0 0 0 100%);
-    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
-  29%,
-  100% {
-    transform: none;
+  to {
     clip-path: inset(0);
   }
 }
@@ -740,7 +758,7 @@
     animation: none !important;
     bottom: 40vh;
   }
-  .tv-spot,
+  .tv-spot-back,
   .tv-spot .record,
   .tv-spot-strip {
     animation: none !important;

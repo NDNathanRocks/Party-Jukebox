@@ -30,7 +30,7 @@ export async function startParty(...args) {
   const said = (text) =>
     new Promise((done, fail) => {
       const from = out.length;
-      const t = setTimeout(() => fail(new Error(`the demo never said "${text}":\n${out}`)), 25_000);
+      const t = setTimeout(() => fail(new Error(`the demo never said "${text}":\n${out}`)), text.startsWith("ready") ? 60_000 : 25_000);
       const check = () => {
         if (!out.slice(text.startsWith("ready") ? 0 : from).includes(text)) return;
         clearTimeout(t);
@@ -40,7 +40,10 @@ export async function startParty(...args) {
       waiters.add(check);
       check();
     });
-  await said("ready ");
+  await said("ready ").catch((e) => {
+    proc.kill(); // or the test run would wait for it forever
+    throw e;
+  });
   const browser = await chromium.launch({ channel: process.env.E2E_CHANNEL ?? "chrome" });
   const url = `http://127.0.0.1:${port}`;
   const problems = [];

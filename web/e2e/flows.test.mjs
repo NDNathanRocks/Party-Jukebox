@@ -243,4 +243,59 @@ test("clearing the box wins over an answer still on its way", async () => {
   await nia.getByRole("heading", { name: "Three ways to add music" }).waitFor();
 });
 
+const hostPost = async (path, body) => {
+  const r = await fetch(party.url + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await party.hostToken()}` },
+    body: JSON.stringify(body),
+  });
+  assert.equal(r.status, 200, `${path}: ${await r.text()}`);
+};
+
+test("when the host pauses, the TV and the phones say so", async () => {
+  const [tv, sol] = await Promise.all([party.open("/tv", { width: 1920, height: 1080 }), party.guest("Sol")]);
+  await tv.locator(".tv-np").waitFor();
+  await hostPost("/api/host/player", { action: "pause" });
+  await tv.locator(".tv-paused").getByText("The host will start the music again soon.").waitFor();
+  await sol.getByText("Paused by the host").waitFor();
+  assert.ok(await sol.locator(".g-skip").isDisabled());
+  await hostPost("/api/host/player", { action: "play" });
+  await tv.locator(".tv-paused").waitFor({ state: "detached" });
+  await sol.getByText("Paused by the host").waitFor({ state: "detached" });
+});
+
+test("the message about a new song doesn't cover the song, and a removed one can come back", async () => {
+  const uma = await party.guest("Uma");
+  await uma.getByRole("button", { name: "Add a song" }).click();
+  await uma.getByRole("searchbox").fill("wannabe");
+  await uma.getByRole("button", { name: /^Add Wannabe by/ }).click();
+  const mine = uma.locator("[data-flip]", { hasText: "Wannabe" });
+  await mine.waitFor();
+  await uma.waitForTimeout(900); // scrolled into view
+  const [strip, said] = await Promise.all([mine.boundingBox(), uma.locator(".g-notice").boundingBox()]);
+  assert.ok(strip.y + strip.height <= said.y, `song ${strip.y + strip.height}, message ${said.y}`);
+  await uma.getByRole("button", { name: /^My songs/ }).click();
+  await uma.getByRole("button", { name: "Remove Wannabe" }).click();
+  await uma.getByRole("button", { name: "Undo" }).click();
+  await uma.getByRole("button", { name: "Remove Wannabe" }).waitFor();
+});
+
+test("your own song starting is a moment on your phone too", async () => {
+  const vic = await party.guest("Vic");
+  await vic.getByRole("button", { name: "Add a song" }).click();
+  await vic.getByRole("searchbox").fill("bohemian");
+  await vic.getByRole("button", { name: /^Add Bohemian/ }).first().click();
+  const mine = vic.locator("[data-flip]", { hasText: "Bohemian" });
+  const id = await mine.getAttribute("data-flip");
+  await hostPost("/api/host/queue", { item_id: id, action: "top" });
+  // another song may have been lined up already: then ours is the one after it
+  const card = vic.locator(".g-on-now", { hasText: "Bohemian" });
+  for (let i = 0; i < 3 && !(await card.count()); i++) {
+    await hostPost("/api/host/player", { action: "skip" });
+    await card.waitFor({ timeout: 2500 }).catch(() => {});
+  }
+  assert.equal(await card.count(), 1);
+  await vic.locator(".g-np", { hasText: "Your pick" }).waitFor();
+});
+
 test("no page threw an error or was blocked by the security policy", () => assert.deepEqual(party.problems, []));

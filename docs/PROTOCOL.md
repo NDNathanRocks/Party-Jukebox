@@ -10,6 +10,7 @@ The agent connects to `wss://<server>/ws/agent` with `Authorization: Bearer <AGE
 | `player_status` | `connected` | Pear came up or went down |
 | `empty` | | Pear is up but has no song loaded: it was just started. The server plays the song that was on again |
 | `track` | `video_id`, `title`, `artist`, `duration`, `album`, `thumbnail`, `position`, `is_playing` | a new song started (or re-announced after a reconnect) |
+| `volume` | `volume` (0-100) | after connecting, and when it changes |
 | `position` | `position`, `is_playing`, `seeked?` | about once a second, and on play/pause/seek |
 | `ack` | `id`, `ok`, `error?` | reply to `cmd` |
 | `rpc_result` | `id`, `result` or `error` | reply to `rpc` |
