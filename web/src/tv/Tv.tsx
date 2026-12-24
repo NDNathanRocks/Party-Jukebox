@@ -225,7 +225,7 @@ export default function Tv() {
             </div>
           )}
 
-          {np && !playing && (
+          {np && !playing && (st?.player.host_paused || !np.duration || np.position < np.duration - 2) && (
             <div className="tv-paused" role="status">
               <IconPause />
               <div>

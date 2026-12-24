@@ -680,7 +680,8 @@ class Conductor:
             self.engine.host_set.add("filler")
         f = self.engine.filler
         f.name, f.source_url, f.index = res["name"], url, 0
-        f.tracks = [Track.from_dict(i) for i in items if i.get("video_id")]
+        tracks = [Track.from_dict(i) for i in items if i.get("video_id")]
+        f.tracks = [t for t in tracks if t.duration] or tracks  # a live stream would never end
         f.pending = [i for i in items if not i.get("video_id")]
         self.match_filler()
         self.engine._changed()

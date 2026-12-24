@@ -274,6 +274,22 @@ test("music paused at the PC shows on the phones, which can't vote to skip until
   await phone.locator(".g-skip", { hasText: "Skip" }).waitFor();
 });
 
+test("a drag on the host's volume that the phone takes over goes back to the real volume", async () => {
+  const host = await party.open("/host");
+  await host.getByLabel("Host PIN").fill("demo");
+  await host.getByRole("button", { name: "Unlock" }).click();
+  const slider = host.locator("input[type=range]").first();
+  await until("the player to be there", () => slider.isEnabled());
+  const was = await slider.inputValue();
+  await slider.evaluate((el) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "7");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(await slider.inputValue(), "7");
+  await slider.dispatchEvent("pointercancel", { bubbles: true });
+  await until("the slider to go back", async () => (await slider.inputValue()) === was);
+});
+
 test("the message about a new song doesn't cover the song, and a removed one can come back", async () => {
   const uma = await party.guest("Uma");
   await uma.getByRole("button", { name: "Add a song" }).click();

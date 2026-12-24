@@ -695,3 +695,46 @@ def test_spotify_being_down_isnt_a_wrong_link():
     assert SpotifyChain(answer(503), answer(404)).get_track("x") is None
     with pytest.raises(httpx.HTTPError):
         SpotifyChain(answer(404), answer(503)).get_collection("playlist", "x")
+
+
+# ------------------------------------------------ small things that add up
+class OneArtist(FakeCatalog):
+    titles = ("Crazy Love", "Another Brick in the Wall, Pt. 2", "Santa Claus Is Coming to Town")
+
+    def search_songs(self, query, limit=10):
+        return [Candidate(Track(f"alt{i:08d}", t, "The Band", 200), "song", "MUSIC_VIDEO_TYPE_ATV")
+                for i, t in enumerate(self.titles)]
+
+
+@pytest.mark.parametrize(("blocked", "swap"), [
+    ("Crazy in Love", []), ("Another Brick in the Wall, Pt. 1", []),
+    ("Santa Claus Is Comin' to Town", ["Santa Claus Is Coming to Town"])])
+async def test_a_blocked_song_is_only_swapped_for_the_same_song(blocked, swap):
+    alts = await Resolver(OneArtist(), FakeSpotify()).playable_alternatives(Track("x" * 11, blocked, "The Band", 200))
+    assert [t.title for t in alts] == swap
+
+
+async def test_a_live_stream_in_the_party_playlist_is_left_out():
+    e = PartyEngine()
+    c = Conductor(e, AgentLink(), Resolver(FakeCatalog(), FakeSpotify()), None, lambda: None)
+    items = [Track("a" * 11, "Song", "A", 200).to_dict(), Track("b" * 11, "24/7 radio", "B", 0).to_dict()]
+
+    async def resolve(_):
+        return {"kind": "playlist", "name": "Mix", "items": items}
+
+    c.resolver.resolve_text = resolve
+    await c.set_filler("https://x")
+    assert [t.title for t in e.filler.tracks] == ["Song"]
+
+
+async def test_a_skip_that_is_refused_leaves_the_pause_on(rig):
+    con = rig.party.conductor
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a, h = await join(c, "Ana"), await host_headers(c)
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "toxic")}, headers=a)
+        await wait_for(lambda: rig.party.engine.now_playing, msg="playing")
+        await c.post("/api/host/player", json={"action": "pause"}, headers=h)
+        await rig.stop_agent()
+        await wait_for(lambda: not con.ready, msg="agent gone")
+        r = await c.post("/api/host/player", json={"action": "skip"}, headers=h)
+        assert r.json()["code"] == "player_offline" and con.host_paused

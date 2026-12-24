@@ -92,8 +92,20 @@ test("the TV at 1920x1080", async () => {
 test("reduced motion: nothing flies, and nothing goes missing", async () => {
   const p = await party.open("/", { reducedMotion: "reduce", storage: { "jukebox.guest": JSON.stringify(farah) } });
   await p.getByRole("heading", { name: "Up next" }).waitFor();
-  await p.waitForTimeout(200);
-  assert.equal(await p.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length), 0);
+  // Watched for two seconds, not at one instant: every change has to be over within a frame.
+  const moving = await p.evaluate(() => new Promise((done) => {
+    const seen = new Set();
+    const end = performance.now() + 2000;
+    const look = () => {
+      for (const a of document.getAnimations()) {
+        if (a.effect.getComputedTiming().endTime > 16) seen.add(`${a.animationName ?? a.transitionProperty} on .${a.effect.target.className}`);
+      }
+      if (performance.now() < end) requestAnimationFrame(look);
+      else done([...seen]);
+    };
+    look();
+  }));
+  assert.deepEqual(moving, []);
   const tv = await party.open("/tv", { width: 1920, height: 1080, reducedMotion: "reduce" });
   await tv.locator(".tv-np").waitFor();
   await party.do("skip-to 3");

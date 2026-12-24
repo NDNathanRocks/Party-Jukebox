@@ -310,6 +310,7 @@ function Transport({ st, offset, call }: P & { offset: number }) {
           disabled={away}
           onChange={(e) => setDrag(+e.target.value)}
           onPointerUp={setVolume}
+          onPointerCancel={() => setDrag(null)}
           onKeyUp={setVolume}
           onBlur={setVolume}
         />

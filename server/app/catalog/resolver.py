@@ -331,8 +331,10 @@ class Resolver:
             t = c.track
             if t.video_id == track.video_id or t.video_id in self.unplayable:
                 continue
-            if c.reasons.get("title", 0) < 0.8 or c.reasons.get("artist", 0) < 0.7:
+            if c.reasons.get("title", 0) < 0.9 or c.reasons.get("artist", 0) < 0.7:
                 continue
+            if re.findall(r"\d+", core_title(t.title)) != re.findall(r"\d+", core_title(track.title)):
+                continue  # "Pt. 2" is another song, however alike the titles look
             if track.duration and t.duration and abs(track.duration - t.duration) > 6:
                 continue
             out.append(t)

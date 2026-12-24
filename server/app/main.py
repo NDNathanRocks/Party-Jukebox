@@ -585,7 +585,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         host(authorization)
         a = body.action
         if a == "skip":
-            party.conductor.resume_auto()
+            if party.conductor.ready:  # else the skip is refused, and the pause must hold
+                party.conductor.resume_auto()
             await party.conductor.skip("host")
         elif a in ("play", "pause"):
             await party.conductor.player_cmd(a)
