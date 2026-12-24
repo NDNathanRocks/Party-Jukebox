@@ -90,7 +90,8 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
       send({ type: "auth", guest_id: g.guest_id }); // same id, so the open socket stays: it has to be told
       refresh();
     } catch (e) {
-      if (e instanceof ApiError && (e.code === "banned" || e.code === "bad_name")) {
+      if (e instanceof ApiError && e.code === "banned") refresh(); // the page says so; a new name wouldn't help
+      else if (e instanceof ApiError && e.code === "bad_name") {
         saveGuest(null);
         setMe(null);
       }

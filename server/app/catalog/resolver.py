@@ -183,7 +183,7 @@ class Resolver:
         local = self.local_catalog() if self.local_catalog else None
         out = await self._search_both(query, limit) if local is not None else []
         if not out:
-            songs: list[Candidate] = await self._cat("search_songs", query, limit, cache_key=("s", fold(query)))
+            songs: list[Candidate] = await self._cat("search_songs", query, limit, cache_key=("s", fold(query), limit))
             out = [c.track for c in songs if c.track.video_id not in self.unplayable]
         if len(out) < 4:
             try:
@@ -208,8 +208,8 @@ class Resolver:
     async def _search_both(self, query: str, limit: int) -> list[Track]:
         """Rank by the cloud server's search (a better popularity signal than an anonymous search here) but
         hand out the party PC's copy of each song, which is what plays where the player is."""
-        srv_t = asyncio.create_task(self._run(self.catalog.search_songs, query, limit, cache_key=("srv-s", fold(query))))
-        loc_t = asyncio.create_task(self._cat("search_songs", query, limit, cache_key=("s", fold(query))))
+        srv_t = asyncio.create_task(self._run(self.catalog.search_songs, query, limit, cache_key=("srv-s", fold(query), limit)))
+        loc_t = asyncio.create_task(self._cat("search_songs", query, limit, cache_key=("s", fold(query), limit)))
         srv, loc = await asyncio.gather(srv_t, loc_t, return_exceptions=True)
         srv = [] if isinstance(srv, BaseException) else srv
         loc = [] if isinstance(loc, BaseException) else loc
@@ -234,7 +234,7 @@ class Resolver:
             t = out[i]
             q = f"{fold(t.title)} {primary_artist(t.artist)}"
             try:
-                cands = await self._cat("search_songs", q, 5, cache_key=("s", fold(q)))
+                cands = await self._cat("search_songs", q, 5, cache_key=("s", fold(q), 5))
             except LookupError_:
                 return
             for c in cands:
@@ -299,7 +299,7 @@ class Resolver:
 
     async def match_source(self, src: SourceTrack) -> MatchResult:
         q = f"{core_title(src.title)} {primary_artist(src.artist)}"
-        cands: list[Candidate] = list(await self._cat("search_songs", q, 10, cache_key=("s", fold(q))))
+        cands: list[Candidate] = list(await self._cat("search_songs", q, 10, cache_key=("s", fold(q), 10)))
         if src.isrc:
             try:
                 cands += await self._cat("search_songs", src.isrc, 5, cache_key=("s", src.isrc))
@@ -312,7 +312,7 @@ class Resolver:
             q2 = f"{src.title} {src.artist}"
             try:
                 cands += await self._cat("search_videos", q2, 8, cache_key=("v", fold(q2)))
-                cands += await self._cat("search_songs", q2, 10, cache_key=("s", fold(q2)))
+                cands += await self._cat("search_songs", q2, 10, cache_key=("s", fold(q2), 10))
             except LookupError_:
                 pass
             cands = [c for c in cands if c.track.video_id not in self.unplayable]

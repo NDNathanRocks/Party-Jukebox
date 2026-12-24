@@ -418,6 +418,9 @@ class PartyEngine:
 
     def update_rules(self, patch: dict[str, Any]) -> None:
         self.rules.update(patch)
+        if not self.rules.allow_downvotes:
+            for q in self._all_pending():
+                q.down.clear()  # nobody could take theirs back
         self.host_set.update(f"rule:{k}" for k in patch)
         self._changed()
 
@@ -665,17 +668,21 @@ class PartyEngine:
     def played_elsewhere(self, video_ids: list[str]) -> None:
         """Songs the agent played on its own while we were unreachable: they've had their turn."""
         now = self.clock()
-        if self.now_playing and any(v != self.now_playing.track.video_id for v in video_ids):
-            self._archive(self.now_playing, now)  # it came before them
+
+        def played(entry: HistoryEntry) -> None:
+            if self.now_playing and self.now_playing.track.video_id != entry.track.video_id:
+                self._archive(self.now_playing, now)  # it came before this one
+            self.history.append(entry)
+
         for vid in video_ids:
             item = next((q for q in self._all_pending() if q.track.video_id == vid), None)
             if item:
                 self.queue.pop(item.id, None)
                 if self.locked_next is item:
                     self.locked_next = None
-                self.history.append(HistoryEntry(item.track, item.guest_id, "guest", now, item.score))
+                played(HistoryEntry(item.track, item.guest_id, "guest", now, item.score))
             elif self.filler.peek() and self.filler.peek().video_id == vid:
-                self.history.append(HistoryEntry(self.filler.next_track(), None, "filler", now))
+                played(HistoryEntry(self.filler.next_track(), None, "filler", now))
         self._changed()
 
     def search_dupe_hint(self, video_id: str, title: str, artist: str) -> str | None:

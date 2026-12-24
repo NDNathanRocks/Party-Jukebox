@@ -56,14 +56,16 @@ export function NowPlaying({ st, offset, onErr, say }: { st: PartyState | null; 
       setBusy(false);
     }
   };
-  const paused = !!st.player.host_paused;
+  const byHost = !!st.player.host_paused;
+  const over = !!np.duration && np.position >= np.duration - 2; // run out, not paused
+  const paused = byHost || (!np.is_playing && !over && st.player.player);
   const share = np.skip_needed ? Math.min(1, np.skip_votes / np.skip_needed) : 0;
   return (
     <div className="g-np">
       <Record id={np.video_id ?? np.title} src={np.thumbnail} spinning={np.is_playing} />
       <div className="g-np-text g-np-new" key={np.video_id}>
         <h2 className={`g-np-title${np.title.length > 20 ? " long" : ""}`}>{np.title}</h2>
-        <p className="g-np-sub">{paused ? "Paused by the host" : np.artist}</p>
+        <p className="g-np-sub">{byHost ? "Paused by the host" : np.artist}</p>
         {np.added_by && <p className="g-by">{np.mine ? "Your pick" : `${np.added_by}'s pick`}</p>}
       </div>
       <button

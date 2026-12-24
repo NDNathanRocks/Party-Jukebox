@@ -94,6 +94,14 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B67 | P3 | `engine.py` | A party playlist song without a listed length was never followed in time | The player's length is used | fixed |
 | B68 | P3 | `pear.py` | A copy of the song in autoplay's own list could be taken for the one just added | Only the place right after the current song counts | fixed (checked with a stand-in Pear) |
 | B69 | P3 | docs | DECISIONS.md and PROTOCOL.md were behind the code | Updated | fixed |
+| B70 | P1 | `pear.py` | A guest's song that YouTube Music skips without a word blocked every guest song behind it, and Skip didn't help: the agent jumped back to an old copy and then reported "no response" | It picks the nearest copy, remembers what else came on, and takes the skipped copies out: two misses and the song is gone, in about 10 s | fixed |
+| B71 | P2 | `main.py`, `NowPlaying.tsx` | With the music paused at the PC, votes to skip started it again | Skipping waits, and the button says "Paused" | fixed |
+| B72 | P3 | `conductor.py` | Autoplay that started with nothing waiting kept a new song waiting until its end | It gives way whenever something of ours is added | fixed |
+| B73 | P3 | `engine.py` | After a short drop the song that was on could be listed as just played | Only filed when a new one came after it | fixed |
+| B74 | P3 | `pear.py` | A song handed twice to a slow Pear could play again later | The spare copy is taken out after every hand-off | fixed |
+| B75 | P3 | `spotify.py` | With Spotify down, guests were told their link was wrong | "Spotify isn't answering" | fixed |
+| B76 | P3 | `engine.py` | Votes down kept counting after they were switched off, and nobody could take them back | They're cleared | fixed |
+| B77 | P3 | `Guest.tsx`, `resolver.py`, `agent.py`, docs | A ban could be dodged in the second after a restart; a search could show 5 results instead of 12; song/video pairs weren't sent again after a server restart; PROTOCOL.md | All four | fixed |
 | S12 | P2 | `main.py` | Changing the host PIN signed nobody out for up to 3 days | The PIN is part of the login's signature | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |
@@ -170,3 +178,4 @@ S01 still needs the owner: set a new `HOST_PIN` on Render.
 - Accepted (P3): a song started by hand in Pear in the last ten seconds of another is replaced; it can't be told from YouTube's autoplay. An abandoned search still finishes on the server.
 - Impeccable's PRODUCT.md answers were inferred from the repo, as asked.
 - With the party PC out of reach, the TV's clock and lyrics run on: in a real internet outage the music does too, and stopping the words mid-song would be wrong more often than right. If only Pear is gone, they stop.
+- Accepted (P3): if the internet is out and the next song is one YouTube Music skips, one autoplay song plays before the agent tries the next (seen in 1 of 16 random three-hour parties).

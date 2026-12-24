@@ -129,6 +129,7 @@ class PearPlayer:
         self.standby = False  # another agent is running this Pear: leave its queue alone
         self._changed = asyncio.Event()
         self._last_video: str | None = None
+        self._starts: list[str] = []  # songs that came on lately, in order
         self._emit: Emit | None = None
         self._q_cache: tuple[float, dict[str, Any]] | None = None
         self._pairs_task: asyncio.Task | None = None
@@ -236,6 +237,7 @@ class PearPlayer:
                 tr["position"] = 0.0
             self._track, self._pos_at = tr, time.time()
             self._last_video = tr["video_id"]
+            self._starts = [*self._starts[-20:], tr["video_id"]]
             self._changed.set()
             await emit(tr)
             self._send_pairs_soon(emit)
@@ -254,6 +256,11 @@ class PearPlayer:
             self._track["is_playing"] = playing
             self._pos_at = time.time()
             await emit({"type": "position", "position": pos, "is_playing": playing, "seeked": jumped})
+
+    def hello_sent(self) -> None:
+        """The server may have restarted and forgotten the song/video pairs."""
+        if self._track and self._emit:
+            self._send_pairs_soon(self._emit)
 
     async def _queue(self, max_age: float = 0.0) -> dict[str, Any]:
         """Pear's queue (it grows past 1 MB over a night): reuse a read younger than max_age seconds."""
@@ -372,7 +379,8 @@ class PearPlayer:
     async def queue_next(self, video_id: str, **meta: Any) -> None:
         async with self._queue_lock:
             await self._insert_next(video_id, wait=2.0)
-        if getattr(self, "_emit", None):
+        self._spawn_cleanup(video_id)
+        if self._emit:
             self._send_pairs_soon(self._emit)
 
     async def play_now(self, video_id: str, **meta: Any) -> None:
@@ -382,6 +390,7 @@ class PearPlayer:
     async def _play_now(self, video_id: str) -> None:
         idx = await self._insert_next(video_id, wait=3.0)
         before = self._last_video
+        self._starts = []
         # Jump straight to it. Measured Dec 13 on Pear 3.12.1: POST /next answers 204 and does nothing, so going
         # through "next" first cost a 6 s timeout on every skip. Selecting the queue entry starts it in ~1 s.
         if idx is not None:
@@ -393,23 +402,42 @@ class PearPlayer:
             await self._jump_to(video_id)
             if not await self._wait_for_video(video_id, 5, give_up_on_other=True):
                 await self._check_inserted(video_id, ahead_only=False)  # dead by now? then say so ("unplayable: ...")
-                if self._last_video not in (before, video_id):
-                    # responsive, but it played something else in its place: it skipped ours
-                    raise PlayerError(f"player skipped the song (it played {self._last_video})")
+                other = next((v for v in self._starts if v not in (before, video_id)), None)
+                if other:
+                    # responsive, but it played something else in its place: it skipped ours. (What's on by now
+                    # says nothing: the second try may have landed back on the song that was on before.)
+                    await self._take_out(video_id)
+                    raise PlayerError(f"player skipped the song (it played {other})")
                 raise PlayerError("player did not start the song (no response)")
         await self._req("POST", "/play")
         self._spawn_cleanup(video_id)
 
+    async def _take_out(self, video_id: str) -> None:
+        """Copies of a song that was skipped only get in the way later."""
+        try:
+            for _ in range(4):
+                ids, sel = queue_video_ids(await self._queue())
+                idx = next((i for i in range(len(ids) - 1, -1, -1) if ids[i] == video_id and i != sel), None)
+                if idx is None:
+                    return
+                await self._req("DELETE", f"/queue/{idx}")
+        except Exception as e:  # noqa: BLE001 - tidy-up only
+            log.debug("could not take %s out of the queue: %s", video_id, e)
+        finally:
+            self._q_cache = None
+
     def _spawn_cleanup(self, video_id: str) -> None:
-        """A song handed earlier as "next" and then started directly sits in Pear's queue twice in a row: take
-        the spare copy out so it doesn't play again straight after."""
+        """A song handed earlier as "next" and then started directly, or handed twice because Pear was slow to
+        show it, sits in Pear's queue twice in a row: take the spare copy out so it doesn't play again."""
         async def go() -> None:
             try:
                 await asyncio.sleep(1.0)
                 async with self._queue_lock:
                     ids, sel = queue_video_ids(await self._queue())
-                    if 0 <= sel < len(ids) - 1 and ids[sel] == video_id and ids[sel + 1] == video_id:
-                        await self._req("DELETE", f"/queue/{sel + 1}")
+                    at = next((i for i in (sel, sel + 1) if ids[i:i + 2] == [video_id, video_id]), None)
+                    if sel >= 0 and at is not None:
+                        await self._req("DELETE", f"/queue/{at + 1}")
+                        self._q_cache = None
             except Exception as e:  # noqa: BLE001 - tidy-up only
                 log.debug("queue tidy-up failed: %s", e)
 
@@ -419,13 +447,12 @@ class PearPlayer:
         r = await self._req("GET", "/queue")
         q = r.json() if r.status_code == 200 else {}
         ids, sel = queue_video_ids(q or {})
-        # pick the first occurrence after the current one, else any
-        idx = next((i for i, v in enumerate(ids) if v == video_id and i > sel), None)
-        if idx is None:
-            idx = next((i for i, v in enumerate(ids) if v == video_id), None)
-        if idx is None:
+        # The nearest copy after the current song, else the nearest before it. Not the first in the queue: one that
+        # was skipped long ago would start whatever followed it then.
+        spots = [i for i, v in enumerate(ids) if v == video_id]
+        if not spots:
             raise PlayerError("song not found in player queue")
-        await self._req("PATCH", "/queue", json={"index": idx})
+        await self._req("PATCH", "/queue", json={"index": min(spots, key=lambda i: (i <= sel, abs(i - sel)))})
 
     async def next(self) -> None:
         # POST /next is a no-op on Pear 3.12.1: select the entry after the current one instead.

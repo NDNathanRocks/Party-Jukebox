@@ -211,6 +211,8 @@ class Agent:
                     cur = self.player.current()  # as it is now, not as it was before the hello
                     if cur and self.player.connected:
                         await self.emit(cur)
+                    if hasattr(self.player, "hello_sent"):
+                        self.player.hello_sent()
                     async for raw in ws:
                         self.heard_from_server()
                         t = asyncio.create_task(self._handle(json.loads(raw)))

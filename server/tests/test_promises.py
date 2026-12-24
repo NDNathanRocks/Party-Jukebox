@@ -8,6 +8,7 @@ import time
 
 import httpx
 import pytest
+from jukebox_agent.players.base import PlayerError
 from rig import Rig, host_headers, join, search_ref, wait_for
 from test_engine import Clock, T
 from test_pear_load import FakePear
@@ -17,6 +18,7 @@ from app.agent_link import AgentLink
 from app.catalog.fake import TRACKS, FakeCatalog, FakeSpotify
 from app.catalog.matcher import Candidate
 from app.catalog.resolver import LookupError_, Resolver
+from app.catalog.spotify import SpotifyChain, SpotifyEmbed
 from app.conductor import Conductor
 from app.engine import PartyEngine, RuleError
 from app.lyrics.lrclib import LyricsService
@@ -584,3 +586,112 @@ async def test_pears_own_copy_further_down_isnt_taken_for_the_one_just_added():
     late = asyncio.create_task(insert())
     assert await p._check_inserted("new", wait=3) == 1
     await late
+
+
+# ------------------------------------------ songs YouTube Music skips
+class SkippyPear(FakePear):
+    """Pear with songs it accepts and then passes over without a word, playing whatever comes after."""
+
+    def __init__(self, ids: list[str], sel: int, silent: set[str]):
+        super().__init__(ids, sel)
+        self.silent, self.player, self.started = silent, None, []
+
+    async def go(self, i: int) -> None:
+        while self.ids[i] in self.silent:
+            i += 1
+        self.sel = i
+        self.started.append(self.ids[i])
+        await self.player._on_message({"type": "VIDEO_CHANGED", "song": {"videoId": self.ids[i], "title": self.ids[i],
+                                                                        "artist": "x", "songDuration": 200}}, self.emit)
+
+    async def emit(self, msg: dict) -> None: ...
+
+    async def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/queue" and request.method == "PATCH":
+            await self.go(json.loads(request.content)["index"])
+            return httpx.Response(204)
+        if request.method == "DELETE":
+            i = int(request.url.path.rsplit("/", 1)[1])
+            del self.ids[i]
+            self.sel -= i < self.sel
+            return httpx.Response(204)
+        return await super().handler(request)
+
+
+async def test_a_song_pear_passes_over_is_reported_and_leaves_no_copies():
+    # handed over once already and skipped: the old copy is still there, before the autoplay song that came on
+    fake = SkippyPear(["ours", "X", "auto1", "auto2", "auto3"], 2, {"X"})
+    p = fake.player = pear(fake)
+    await fake.go(2)
+    with pytest.raises(PlayerError, match="skipped the song"):
+        await p._play_now("X")
+    assert "X" not in fake.ids
+    assert fake.started == ["auto1", "auto2", "auto2"]  # never back to an earlier one
+
+
+async def test_a_song_handed_twice_to_a_slow_pear_plays_once():
+    fake = SkippyPear(["cur", "new", "new", "r1"], 0, set())
+    p = fake.player = pear(fake)
+    await fake.go(0)
+    await p.queue_next("new")
+    await asyncio.sleep(1.3)
+    assert fake.ids == ["cur", "new", "r1"]
+
+
+# ------------------------------------------------------ paused at the PC
+async def test_votes_dont_start_music_that_was_paused_at_the_pc(rig):
+    E, p = rig.party.engine, rig.player
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        for q in ("toxic", "africa"):
+            await c.post("/api/add", json={"ref": await search_ref(c, a, q)}, headers=a)
+        await wait_for(lambda: E.now_playing and E.now_playing.is_playing, msg="playing")
+        await p.pause()
+        await wait_for(lambda: not E.now_playing.is_playing, msg="paused there")
+        r = await c.post("/api/skip", json={"on": True}, headers=a)
+        assert r.status_code == 400 or r.status_code == 409
+        assert "paused" in r.text and E.now_playing.track.title == "Toxic" and not p.playing
+
+
+async def test_a_new_song_replaces_autoplay_that_had_nothing_to_give_way_to(rig):
+    E, p = rig.party.engine, rig.player
+    async with httpx.AsyncClient(base_url=rig.url) as c:
+        a = await join(c, "Ana")
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "toxic")}, headers=a)
+        await wait_for(lambda: E.now_playing and E.now_playing.is_playing, msg="playing")
+        await p.seek(p.cur["duration"] - 1)
+        await wait_for(lambda: E.now_playing.source == "external", msg="autoplay")
+        await asyncio.sleep(4)
+        await c.post("/api/add", json={"ref": await search_ref(c, a, "africa")}, headers=a)
+        await wait_for(lambda: E.now_playing.track.title == "Africa", 8, "the guest's song")
+
+
+def test_the_song_that_is_on_isnt_just_played():
+    e = PartyEngine(clock=Clock())
+    a = e.join("Ana").id
+    for i in range(3):
+        e.add(a, T(i))
+        e.clock.tick()
+    for _ in range(2):
+        e.track_started(e.take_next()[0])
+    e.played_elsewhere([T(0).video_id])  # the agent's overlap: we knew that one
+    assert [h["title"] for h in e.public_state()["recent"]] == [T(0).title]
+
+
+def test_votes_down_stop_counting_when_they_are_switched_off():
+    e = PartyEngine(clock=Clock())
+    a, b = e.join("Ana").id, e.join("Ben").id
+    item = e.add(a, T(0))
+    e.vote(b, item.id, -1)
+    e.update_rules({"allow_downvotes": False})
+    assert item.score == 0
+
+
+def test_spotify_being_down_isnt_a_wrong_link():
+    def answer(status):
+        return SpotifyEmbed(httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status))))
+
+    assert SpotifyChain(answer(404)).get_track("x") is None
+    assert SpotifyChain(answer(503), answer(404)).get_track("x") is None
+    with pytest.raises(httpx.HTTPError):
+        SpotifyChain(answer(404), answer(503)).get_collection("playlist", "x")

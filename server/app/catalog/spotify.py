@@ -27,6 +27,13 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 _NEXT = re.compile(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', re.S)
 
 
+def _found(r: httpx.Response) -> bool:
+    """False: there's no such thing. Spotify being down or too busy isn't that, and raises."""
+    if r.status_code == 429 or r.status_code >= 500:
+        r.raise_for_status()
+    return r.status_code == 200
+
+
 def _split_subtitle(sub: str) -> list[str]:
     return [a.strip() for a in re.split(r",\s*", sub or "") if a.strip()]
 
@@ -37,7 +44,7 @@ class SpotifyEmbed:
 
     def _entity(self, kind: str, sid: str) -> dict | None:
         r = self.http.get(f"https://open.spotify.com/embed/{kind}/{sid}")
-        if r.status_code != 200:
+        if not _found(r):
             return None
         m = _NEXT.search(r.text)
         if not m:
@@ -74,10 +81,7 @@ class SpotifyEmbed:
         return SourcePlaylist(e.get("name") or e.get("title") or "Spotify playlist", tracks)
 
     def expand_short_link(self, url: str) -> str | None:
-        try:
-            r = self.http.get(url)
-        except httpx.HTTPError:
-            return None
+        r = self.http.get(url)
         final = str(r.url)
         if "open.spotify.com" in final:
             return final
@@ -116,14 +120,14 @@ class SpotifyWebAPI:
 
     def get_track(self, track_id: str) -> SourceTrack | None:
         r = self.http.get(f"https://api.spotify.com/v1/tracks/{track_id}", headers=self._auth())
-        if r.status_code != 200:
+        if not _found(r):
             return None
         return self._src(r.json())
 
     def get_collection(self, kind: str, collection_id: str) -> SourcePlaylist | None:
         if kind == "album":
             r = self.http.get(f"https://api.spotify.com/v1/albums/{collection_id}", headers=self._auth())
-            if r.status_code != 200:
+            if not _found(r):
                 return None
             d = r.json()
             tracks = [self._src({**t, "album": {"name": d.get("name")}}) for t in d["tracks"]["items"]]
@@ -131,7 +135,7 @@ class SpotifyWebAPI:
         r = self.http.get(f"https://api.spotify.com/v1/playlists/{collection_id}",
                           params={"fields": "name,tracks.items(track(id,name,duration_ms,external_ids,artists(name),album(name)))"},
                           headers=self._auth())
-        if r.status_code != 200:
+        if not _found(r):
             return None
         d = r.json()
         tracks = [self._src(i["track"]) for i in d["tracks"]["items"] if i.get("track") and i["track"].get("id")]
@@ -146,13 +150,19 @@ class SpotifyChain:
         self.sources = [s for s in sources if s]
 
     def _try(self, fn: str, *args):
+        """None: none of them has it. Raises if there's no telling, because the last one failed."""
+        failed = None
         for s in self.sources:
+            failed = None
             try:
                 r = getattr(s, fn)(*args)
                 if r:
                     return r
             except Exception as e:  # noqa: BLE001 - any failure falls through to the next source
                 log.warning("spotify %s via %s failed: %s", fn, type(s).__name__, e)
+                failed = e
+        if failed:
+            raise failed
         return None
 
     def get_track(self, track_id: str) -> SourceTrack | None:

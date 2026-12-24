@@ -347,13 +347,12 @@ class Conductor:
             except RuleError:
                 pass  # tried again above
             return
-        if np.source == "external" and self.external_since and now - self.external_since > 2:
-            # Autoplay sneaking in after our song. Anything of ours wins: guests' songs, else the party playlist.
-            if not self.engine.next_hints(1):
-                self.external_since = None  # nothing of ours to play: let it run
-            elif await self._start_something("autoplay replaced"):
-                self.external_since = None
-                return
+        # Autoplay sneaking in after our song. Anything of ours wins: guests' songs, else the party playlist.
+        # With nothing of ours waiting it runs on, until there is.
+        if (np.source == "external" and self.external_since and now - self.external_since > 2
+                and self.engine.next_hints(1) and await self._start_something("autoplay replaced")):
+            self.external_since = None
+            return
         if self.handed is None and rem <= self.preload and now - self.last_cmd_at >= self._retry_wait():
             # (after a failed hand-off, wait longer each time: retrying a struggling Pear every tick kept it
             # pinned for an hour on Dec 13, until it froze with a "wait or quit" dialog)
@@ -366,6 +365,13 @@ class Conductor:
             nxt = self.engine.take_next()
             if nxt:
                 await self._hand(nxt[0], "play_now")
+
+    @property
+    def paused(self) -> bool:
+        """By the host here, or by someone at the PC. (A song that has run out isn't paused.)"""
+        np = self.engine.now_playing
+        over = np and np.track.duration and np.position >= np.track.duration - 2
+        return self.host_paused or bool(np and not np.is_playing and not over and self.ready and self.empty_since is None)
 
     def _retry_wait(self) -> float:
         """Seconds to leave between player commands: none while they work, then 4, 8, 16, 30 s after failures."""
@@ -406,7 +412,8 @@ class Conductor:
                 self.handed = None  # whatever was handed before is bypassed on purpose, not missed
             self._spawn(self._load_media(track, prefetch=True))
             try:
-                rep = await self.link.command(action, timeout=20 if action == "play_now" else 8,
+                # (starting a song takes the agent up to 3 + 8 + 5 s, plus a few reads of the queue)
+                rep = await self.link.command(action, timeout=25 if action == "play_now" else 8,
                                               video_id=track.video_id, title=track.title,
                                               artist=track.artist, duration=track.duration,
                                               thumbnail=track.thumbnail)

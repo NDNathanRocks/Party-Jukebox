@@ -528,8 +528,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         if body.video_id and (not np or np.track.video_id != body.video_id):
             E.touch(gid)  # a late tap for a song that's already gone: never skip the next one by accident
             return {"ok": True, "skipped": False, "message": "That song already changed."}
-        if body.on and party.conductor.host_paused:
-            raise RuleError("paused", "The host has paused the music. You can skip once it's back on.")
+        if body.on and party.conductor.paused:
+            raise RuleError("paused", "The music is paused. You can skip once it's back on.")
         reached = E.vote_skip(gid, body.on)
         party.hub.notify()
         if reached and body.on and np:
