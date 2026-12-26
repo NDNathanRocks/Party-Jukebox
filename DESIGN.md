@@ -1,19 +1,19 @@
 # Design
 
-A jukebox in a room at Christmas: an evergreen cabinet, warm bulbs, paper title strips printed in red.
+A jukebox in a dark room, mid-party, any time of year: a midnight-blue cabinet, a row of marquee lamps, paper title strips printed in red.
 
 ## The parts that make it ours
 - **Title strip.** Every song, everywhere, is a strip of cream paper with a thin red border and a red rule between title and artist. Songs nobody can act on (the party playlist, just played) are blank strips the cabinet shows through. The next song's strip is lit.
 - **Key.** Votes are push-keys that go down when pressed and stay lit in gold while your vote counts.
 - **Record.** Now playing is a record peeking out of its sleeve. It turns at 33 1/3 while the music plays and stops when it stops.
-- **String lights** along the top. They only twinkle on the TV.
+- **Marquee lamps** along the top, all one warm colour. The light only runs along them on the TV.
 
 The host page is the same cabinet with fewer ornaments: panels, no paper.
 
 ## Tokens
 All in `web/src/shared/base.css`. Don't write a colour, radius, shadow or duration anywhere else. The TV sizes its type and spacing in `vh`, because it is read from a distance and scales with the screen: nothing under 2vh.
 
-- **Colour.** Evergreen and pine for the cabinet; frost for text; sage for quiet text; gold for the one thing to press or the thing that's on; paper, ink and print for strips; red for warnings and the backup plan.
+- **Colour.** Night (four steps) for the cabinet; mist for text; haze for quiet text; gold for the one thing to press or the thing that's on; paper, ink and print for strips; red for warnings and the backup plan.
 - **Type.** Young Serif for song titles and headings, Figtree for everything else. Both ship with the app.
 - **Corners.** 4 px for paper and keys (cut, not moulded), 8 px for panels, round only for lamps and switches.
 

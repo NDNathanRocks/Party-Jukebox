@@ -111,9 +111,9 @@ class FakeSpotify:
         return SourceTrack(t.title, [a.strip() for a in t.artist.split(",")], t.duration + 1, source_id=track_id)
 
     def get_collection(self, kind: str, collection_id: str) -> SourcePlaylist | None:
-        return SourcePlaylist("Fake Christmas Hits", [
+        return SourcePlaylist("Fake Party Hits", [
             SourceTrack(t.title, [a.strip() for a in t.artist.split(",")], t.duration, source_id=f"fake{i:018d}")
-            for i, t in enumerate(TRACKS[:27])
+            for i, t in enumerate(TRACKS[27:-1])
         ])
 
     def expand_short_link(self, url: str) -> str | None:

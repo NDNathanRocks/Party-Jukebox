@@ -98,7 +98,7 @@ export interface PartyState {
   rules: {
     max_waiting_per_guest: number;
     max_song_minutes: number;
-    christmas_only: boolean;
+    theme: string;
     allow_downvotes: boolean;
     adds_paused: boolean;
     tv_mode: "video_lyrics" | "lyrics" | "video" | "info";

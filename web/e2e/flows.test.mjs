@@ -167,7 +167,7 @@ test("a link shared from another app survives a slow start", async () => {
   await page.getByRole("heading", { name: "Can't reach the jukebox" }).waitFor({ timeout: 12_000 });
   up = true;
   await page.getByRole("button", { name: "Try now" }).click();
-  await page.getByRole("heading", { name: "Fake Christmas Hits" }).waitFor();
+  await page.getByRole("heading", { name: "Fake Party Hits" }).waitFor();
 });
 
 test("the host signs in, runs the music and the TV, and is asked for the PIN again when signed out", async () => {

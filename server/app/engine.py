@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from collections.abc import Callable
 
-from .models import Guest, QueueItem, Rules, Track
+from .models import CHRISTMAS_HITS, Guest, QueueItem, Rules, Track
 from .textnorm import song_key
 
 MAX_NAME_LEN = 24
@@ -638,7 +638,7 @@ class PartyEngine:
             "rules": {
                 "max_waiting_per_guest": self.rules.max_waiting_per_guest,
                 "max_song_minutes": self.rules.max_song_seconds // 60,
-                "christmas_only": self.rules.christmas_only,
+                "theme": self.rules.theme,
                 "allow_downvotes": self.rules.allow_downvotes,
                 "adds_paused": self.rules.adds_paused,
                 "tv_mode": self.rules.tv_mode,
@@ -743,6 +743,8 @@ class PartyEngine:
         self.now_playing = NowPlaying.from_dict(np) if np else None
         self.history = [HistoryEntry.from_dict(h) for h in snap.get("history", [])]
         self.filler = Filler.from_dict(snap.get("filler", {}))
+        if "christmas_only" in snap.get("rules", {}) and CHRISTMAS_HITS in self.filler.source_url:
+            self.filler = Filler()  # nobody chose it, it was the default until Dec 26: today's default takes over
         self.fallback_url = snap.get("fallback_url", "")
         self.show_fallback = bool(snap.get("show_fallback", False))
         self.announcement = snap.get("announcement", "")

@@ -24,4 +24,4 @@ services:
       - key: FALLBACK_URL
         sync: false
       - key: FILLER_URL
-        value: https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV
+        value: https://open.spotify.com/playlist/37i9dQZF1DX7F6T2n2fegs

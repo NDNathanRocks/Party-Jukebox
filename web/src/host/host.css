@@ -1,11 +1,10 @@
 /* A control surface: same tokens, quieter. Phone: three tabs. 1000px and up: three columns, everything in view. */
 .h-app {
-  position: relative;
   max-width: 1360px;
   margin: 0 auto;
   padding: calc(48px + env(safe-area-inset-top)) 14px calc(88px + env(safe-area-inset-bottom));
 }
-.h-app > .garland {
+.h-app > .lights {
   --gh: 32px;
 }
 .h-head {
@@ -29,7 +28,7 @@
   text-underline-offset: 4px;
 }
 .h-dim {
-  color: var(--sage);
+  color: var(--haze);
   font-size: var(--t-sm);
 }
 .h-warn,
@@ -71,7 +70,7 @@
   border: 2px solid currentColor;
 }
 .h-status li.on {
-  color: var(--frost);
+  color: var(--mist);
 }
 .h-status li.on i {
   background: var(--live);
@@ -96,7 +95,7 @@
   gap: var(--s-1);
   margin: 0 -14px var(--s-3);
   padding: calc(6px + env(safe-area-inset-top)) 14px 6px;
-  background: var(--evergreen);
+  background: var(--night);
 }
 .h-tabs button {
   display: flex;
@@ -105,8 +104,8 @@
   gap: 7px;
   min-height: 48px;
   border-radius: var(--r-xs);
-  background: var(--pine);
-  color: var(--sage);
+  background: var(--night-deep);
+  color: var(--haze);
   font-weight: 700;
   transition: transform var(--press) ease-out, background-color var(--quick), color var(--quick);
 }
@@ -131,7 +130,7 @@
   min-width: 0;
   padding: var(--s-4);
   border-radius: var(--r-sm);
-  background: var(--pine);
+  background: var(--night-deep);
 }
 .h-card.h-alert {
   background: var(--wine);
@@ -227,7 +226,7 @@
   min-height: 60px;
   padding: 7px 0;
   border-top: 1px solid var(--line);
-  background: var(--pine);
+  background: var(--night-deep);
 }
 .h-list li:first-child {
   border-top: 0;
@@ -315,7 +314,7 @@
 .h-nudge output {
   font-weight: 400;
   font-size: var(--t-sm);
-  color: var(--sage);
+  color: var(--haze);
   font-variant-numeric: tabular-nums;
 }
 .h-tvs {
@@ -339,6 +338,11 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.h-rule.text .field {
+  flex: 2;
+  width: auto;
+  text-align: left;
+}
 .h-rule .h-dim {
   width: 3.6em;
 }
@@ -351,7 +355,7 @@
   height: 32px;
   margin: 6px 0;
   border-radius: var(--r-full);
-  border: 2px solid var(--sage);
+  border: 2px solid var(--haze);
   background: transparent;
   cursor: pointer;
   transition: background-color var(--quick), border-color var(--quick);
@@ -364,7 +368,7 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--sage);
+  background: var(--haze);
   transition: transform var(--quick) var(--ease), background-color var(--quick);
 }
 .h-switch:checked {
@@ -388,8 +392,8 @@
   margin: 0 auto;
   padding: 13px 18px;
   border-radius: var(--r-xs);
-  background: var(--frost);
-  color: var(--pine);
+  background: var(--mist);
+  color: var(--night-deep);
   font-weight: 600;
   overflow-wrap: anywhere;
   box-shadow: var(--e-3);
@@ -437,7 +441,7 @@
     background: var(--felt-2);
   }
   .h-tabs button:hover:not(.on) {
-    color: var(--frost);
+    color: var(--mist);
   }
 }
 @media (min-width: 600px) {
@@ -476,7 +480,7 @@
     position: sticky;
     top: var(--s-2);
     z-index: 3;
-    box-shadow: 0 0 0 var(--s-2) var(--evergreen);
+    box-shadow: 0 0 0 var(--s-2) var(--night);
   }
 }
 @media (max-width: 480px) {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, loadHostToken, saveHostToken } from "../shared/api";
-import { Garland } from "../shared/Garland";
+import { Lights } from "../shared/Lights";
 import { useMedia, useTick } from "../shared/hooks";
 import { IconMe, IconNote, IconPause, IconPlay, IconSkip, IconTv } from "../shared/icons";
 import { estPosition, useLive } from "../shared/live";
@@ -68,7 +68,7 @@ function Panel({ token, out }: { token: string; out: (why?: string) => void }) {
   const show = (t: Tab, body: ReactNode) => (wide || tab === t) && <div className="h-col">{body}</div>;
   return (
     <div className="h-app">
-      <Garland count={14} />
+      <Lights count={14} />
       <header className="h-head">
         <h1>Host controls</h1>
         <button className="h-link" onClick={() => out()}>
@@ -179,7 +179,7 @@ function Login({ onToken, why }: { onToken: (t: string) => void; why: string }) 
   };
   return (
     <main className="h-login">
-      <Garland count={12} />
+      <Lights count={12} />
       <form onSubmit={submit}>
         <h1>Host controls</h1>
         <label>
@@ -721,7 +721,21 @@ function Rules({ st, call }: P) {
     <Card title="Party rules">
       {toggle("adds_paused", "Pause new requests")}
       {toggle("allow_downvotes", "Allow votes down")}
-      {toggle("christmas_only", "Ask for Christmas songs only")}
+      <label className="h-rule text">
+        <span>Tonight's theme</span>
+        <input
+          className="field"
+          maxLength={40}
+          placeholder="None. Try: 80s and 90s"
+          defaultValue={String(r.theme ?? "")}
+          key={String(r.theme)}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          onBlur={(e) => {
+            const v = e.target.value.trim();
+            if (v !== (r.theme ?? "")) void set({ theme: v });
+          }}
+        />
+      </label>
       {num("max_waiting_per_guest", "Songs waiting per person", "songs", 1, 1, 50)}
       {num("fairness_max_in_window", "Per person in the top 5", "songs", 1, 1, 20)}
       {num("max_song_seconds", "Longest song", "min", 60, 1, 60)}

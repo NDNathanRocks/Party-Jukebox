@@ -107,6 +107,9 @@ Severity: P0 loses the party's music or data; P1 breaks a core flow or security 
 | B80 | P3 | `main.py` | Skip while the PC was away ended the host's pause although nothing was skipped | The pause holds | fixed |
 | B81 | P3 | `Tv.tsx`, `Host.tsx` | The TV said "Paused" when the music had run out; a volume drag the phone took over showed a volume never sent | Both | fixed |
 | B82 | P2 | `host.css` | The host page on some phones jumped 24 px when the font arrived (layout shift 0.23, Lighthouse 89) | The guest count has its own line there from the start; a browser test holds the fonts back and measures every page | fixed |
+| B83 | **P0** | `agent/players/pear.py` | With YouTube Music on Video, a song plays under its video's id. The agent started it again forever; skip and add never got through. Seen by the host on Dec 25. An earlier review had suspected a differing id twice and it was left as "try on the real player", which wasn't done | Both ids count as the song; positions in song time. 12 tests copy the real queue; 10 of the first 11 failed on the old code | fixed, not yet tried on the real player |
+| B84 | P1 | `conductor.py` | A song that never came on was retried without end | Passed over after three goes | fixed |
+| B85 | P2 | everywhere | Christmas look, wording and playlist after Christmas | Year-round look; "Tonight's theme" text; "Throwback Party" | fixed |
 | S12 | P2 | `main.py` | Changing the host PIN signed nobody out for up to 3 days | The PIN is part of the login's signature | fixed |
 | S11 | P2 | `main.py` login | Strangers guessing PINs could lock the host out | The party's own address is exempt from the shared cap (its own cap stays) | fixed |
 | S01 | P1 | docs, `config.py` | The live host PIN is printed in a public repo, and is also the built-in default | No built-in PIN or agent token outside local dev; remove from docs; warn on /host. **Owner must change the PIN** | fixed |

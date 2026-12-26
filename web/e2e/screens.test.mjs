@@ -57,7 +57,7 @@ for (const [width, height] of [
         await p.getByRole("button", { name: /^Add Don't Stop Me Now/ }).waitFor();
         await check(p, "results");
         await p.getByRole("searchbox").fill("https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV");
-        await p.getByRole("heading", { name: "Fake Christmas Hits" }).waitFor();
+        await p.getByRole("heading", { name: "Fake Party Hits" }).waitFor();
         await check(p, "playlist");
         await p.getByRole("button", { name: /My songs/ }).click();
         await check(p, "my songs");

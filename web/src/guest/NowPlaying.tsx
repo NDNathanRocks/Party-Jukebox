@@ -106,7 +106,7 @@ const REACTIONS: [string, string][] = [
   ["🎉", "confetti"],
   ["😂", "laughter"],
   ["👏", "applause"],
-  ["🎄", "a Christmas tree"],
+  ["🕺", "a dancer"],
 ];
 
 /** Emoji that float up on the TV. */

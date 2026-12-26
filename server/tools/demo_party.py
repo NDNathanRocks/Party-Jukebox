@@ -37,11 +37,11 @@ from app.main import create_app
 
 INKS = [("#7a1f2b", "#e8b04a"), ("#0f3d5c", "#f2e3c6"), ("#d9532c", "#1b1a2e"), ("#25543b", "#f5d7a1"),
         ("#5b2a6e", "#f3a6b8"), ("#c9a227", "#2b1d0e"), ("#2e6f73", "#f7efe0"), ("#b8324f", "#ffe0c2")]
-SONGS = [("Ana", "Last Christmas"), ("Ben", "Mr. Brightside"), ("Chidi", "September"), ("Dora", "Dancing Queen"),
-         ("Eli", "Fairytale of New York"), ("Ana", "Levitating"), ("Ben", "Santa Tell Me"), ("Chidi", "Take On Me")]
+SONGS = [("Ana", "Shut Up and Dance"), ("Ben", "Mr. Brightside"), ("Chidi", "September"), ("Dora", "Dancing Queen"),
+         ("Eli", "Dancing On My Own"), ("Ana", "Levitating"), ("Ben", "Sweet Caroline"), ("Chidi", "Take On Me")]
 VOTES = [("Ana", "September"), ("Ben", "September"), ("Dora", "September"), ("Eli", "Mr. Brightside"),
          ("Ana", "Mr. Brightside"), ("Chidi", "Dancing Queen"), ("Ben", "Take On Me")]
-WORDS = ["Snow is falling on the street tonight", "Every window has a candle light", "And we sing it loud",
+WORDS = ["The lights are low on the street tonight", "Every window has a candle light", "And we sing it loud",
          "Hold my hand and we'll go round again", "Round and round the kitchen floor", "Till the neighbours knock upon the door",
          "Oh, sing it loud", "These are stand-in words for the demo"]
 

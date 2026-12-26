@@ -11,10 +11,10 @@
   top: 0;
   z-index: 10;
   padding: calc(32px + env(safe-area-inset-top)) max(var(--s-3), calc(50% - 328px)) 10px;
-  background: var(--pine);
+  background: var(--night-deep);
   box-shadow: 0 6px 18px var(--dark);
 }
-.g-stage .garland {
+.g-stage .lights {
   --gh: 30px;
   top: env(safe-area-inset-top);
 }
@@ -48,7 +48,7 @@
   margin-top: 1px;
   font-size: var(--t-sm);
   line-height: 1.3;
-  color: var(--sage);
+  color: var(--haze);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -81,7 +81,7 @@
   height: 54px;
   border-radius: var(--r-xs);
   overflow: hidden;
-  background: var(--pine-2);
+  background: var(--night-2);
   border: 1px solid var(--line-2);
   font-weight: 700;
   font-size: var(--t-sm);
@@ -141,7 +141,7 @@
   width: min(200px, 90%);
   height: 18px;
   border-radius: var(--r-xs);
-  background: var(--pine-2);
+  background: var(--night-2);
 }
 .g-wait .g-np-text i + i {
   width: min(110px, 50%);
@@ -245,7 +245,7 @@
 }
 .g-head span {
   font-size: var(--t-sm);
-  color: var(--sage);
+  color: var(--haze);
 }
 .g-h2 {
   margin: 20px 2px 0;
@@ -284,12 +284,12 @@
   margin: 0 auto;
   padding: 44px var(--s-4);
   text-align: center;
-  color: var(--sage);
+  color: var(--haze);
 }
 .g-empty h2 {
   margin-bottom: var(--s-2);
   font: 400 var(--t-xl) / 1.15 var(--serif);
-  color: var(--frost);
+  color: var(--mist);
 }
 .g-empty .btn {
   margin-top: 20px;
@@ -307,7 +307,7 @@
   gap: 6px;
   min-height: 44px;
   font-weight: 600;
-  color: var(--sage);
+  color: var(--haze);
   cursor: pointer;
   list-style: none;
 }
@@ -343,7 +343,7 @@
   height: 44px;
   display: grid;
   place-items: center;
-  color: var(--sage);
+  color: var(--haze);
 }
 .g-clip {
   display: grid;
@@ -356,7 +356,7 @@
   color: var(--butter);
 }
 .g-clip small {
-  color: var(--frost);
+  color: var(--mist);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -364,7 +364,7 @@
 .g-hint {
   margin: 10px 2px var(--s-3);
   font-size: var(--t-sm);
-  color: var(--sage);
+  color: var(--haze);
 }
 .g-stale {
   opacity: 0.55;
@@ -421,15 +421,15 @@
   bottom: calc(66px + env(safe-area-inset-bottom));
   margin: 0 -4px;
   padding: 22px var(--s-1) 18px;
-  background: linear-gradient(transparent, var(--evergreen) 22px);
+  background: linear-gradient(transparent, var(--night) 22px);
 }
 .g-sticky .btn {
   width: 100%;
   box-shadow: var(--e-2);
 }
 .g-sticky .btn:disabled {
-  background: var(--pine-3);
-  color: var(--frost);
+  background: var(--night-3);
+  color: var(--mist);
 }
 
 /* ---------- my songs ---------- */
@@ -446,10 +446,10 @@
   gap: var(--s-2);
   min-height: 48px;
   margin-bottom: var(--s-3);
-  color: var(--sage);
+  color: var(--haze);
 }
 .g-me b {
-  color: var(--frost);
+  color: var(--mist);
 }
 .g-link {
   min-height: 44px;
@@ -470,7 +470,7 @@
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   padding: 7px max(var(--s-2), calc(50% - 330px)) calc(7px + env(safe-area-inset-bottom));
-  background: var(--pine);
+  background: var(--night-deep);
   box-shadow: 0 -6px 18px var(--dark);
 }
 .g-tab {
@@ -482,7 +482,7 @@
   min-height: 54px;
   font-size: var(--t-xs);
   font-weight: 700;
-  color: var(--sage);
+  color: var(--haze);
   transition: color var(--quick);
 }
 .g-tab:active svg {
@@ -548,8 +548,8 @@
   margin: 0 auto;
   padding: 13px 18px;
   border-radius: var(--r-xs);
-  background: var(--frost);
-  color: var(--pine);
+  background: var(--mist);
+  color: var(--night-deep);
   font-weight: 600;
   overflow-wrap: anywhere;
   box-shadow: var(--e-1);
@@ -624,7 +624,7 @@
   border-radius: 50%;
   background:
     conic-gradient(from 20deg, transparent 0 8%, rgba(255, 255, 255, 0.09) 13%, transparent 19% 50%, rgba(255, 255, 255, 0.07) 62%, transparent 70%),
-    repeating-radial-gradient(circle, #0b1d15 0 3px, #0f261b 4px 7px);
+    repeating-radial-gradient(circle, #0f1430 0 3px, #151b3a 4px 7px);
   animation: spin 14s linear infinite;
 }
 .g-join-card {
@@ -701,7 +701,7 @@
   margin: 0 auto var(--s-2);
   border-radius: 50%;
   background:
-    radial-gradient(circle, var(--pine) 0 3.5%, var(--sage) 4% 9%, var(--pine-3) 9.5% 32%, transparent 33%),
+    radial-gradient(circle, var(--night-deep) 0 3.5%, var(--haze) 4% 9%, var(--night-3) 9.5% 32%, transparent 33%),
     repeating-radial-gradient(circle, var(--vinyl) 0 2px, var(--vinyl-2) 3px 5px);
 }
 
@@ -710,7 +710,7 @@
     background: var(--felt-2);
   }
   .g-tab:hover:not(.on) {
-    color: var(--frost);
+    color: var(--mist);
   }
   .strip.pick:hover:not(:disabled):not(.lit) {
     background: var(--paper-hi);
@@ -763,7 +763,7 @@
     background: none;
     box-shadow: none;
   }
-  .g-stage .garland {
+  .g-stage .lights {
     --gh: 46px;
     position: fixed;
   }
@@ -872,7 +872,7 @@
     padding: 3px 3px var(--s-5);
     margin: -3px;
     scrollbar-width: thin;
-    scrollbar-color: var(--pine-2) transparent;
+    scrollbar-color: var(--night-2) transparent;
   }
   .g-side .g-tabs {
     grid-template-columns: 1fr 1fr;
@@ -894,7 +894,7 @@
 
 /* a phone on its side: the header scrolls away and the tabs go flat, so the songs get the room */
 @media (max-height: 480px) and (orientation: landscape) and (max-width: 899px) {
-  .g-stage .garland {
+  .g-stage .lights {
     display: none; /* it would hang over the title */
   }
   .g-stage {

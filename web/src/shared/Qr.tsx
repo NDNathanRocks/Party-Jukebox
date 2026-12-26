@@ -7,7 +7,7 @@ export function Qr({ value, className }: { value: string; className?: string }) 
     let alive = true;
     if (!value) return;
     import("qrcode").then((QR) =>
-      QR.toString(value, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#0B1F17", light: "#FFFFFF" } }).then(
+      QR.toString(value, { type: "svg", margin: 1, errorCorrectionLevel: "M", color: { dark: "#0D1126", light: "#FFFFFF" } }).then(
         (s) => alive && setSvg(s),
       ),
     );

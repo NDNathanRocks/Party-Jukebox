@@ -29,7 +29,7 @@ These are the calls made while building overnight (Dec 13), each with the reason
 - **Fairness:** of any 5 songs in a row, one person gets at most 2, and never two in a row, while someone else has a song waiting. Songs that already played count, so whoever is waiting gets their turn as the evening goes on. One exception: a song may follow another by the same person if it has more votes than that one had. The rule looks only at whose songs came before and at the votes, so the order shown is the order played. Nothing is ever dropped, only reordered.
 - **Vote to skip:** "active recently" means anyone who joined, voted, added, or had the page open (a WebSocket ping every 15 seconds) in the last 10 minutes. The song skips when votes exceed 50% of active guests: 3 of 4, or 4 of 6.
 - **Duplicates:** blocked by video id *and* by normalised title + primary artist, so a "Remastered" re-upload still counts as a duplicate. "Played recently" means the last 90 minutes. Filler songs don't block guest requests. A guest who asks for the playlist song that is already lined up gets the credit for it. Search still shows every version of a song, since a remix or a live cut may be exactly what someone wants.
-- **Christmas-only:** shows a banner on the TV and phones. It never blocks songs.
+- **Tonight's theme:** a few words the host can set ("80s and 90s"), shown on the TV and phones. It never blocks songs. (Until Dec 26 this was a "Christmas songs only" switch.)
 - **Ban:** removes the guest's songs and votes, and blocks them by their device identity. Someone determined could rejoin by clearing site data. That's acceptable for a house party.
 - **Downvotes** are on by default, and there's a switch for them.
 
@@ -44,7 +44,7 @@ These are the calls made while building overnight (Dec 13), each with the reason
   - On Android, the guest page is an installable PWA with a Web Share Target, so "Share → Party Jukebox" works from Spotify and YouTube.
   - On iOS, which doesn't support share targets, there's a big **Paste link** button. iOS shows its paste bubble, so it's one tap. Pasting into the box also resolves immediately.
   - If clipboard permission is already granted (some Android setups), a copied link is offered automatically.
-- **Filler** defaults to Spotify's "Christmas Hits", shuffled, and its songs are matched in the background at startup. You can change it from `/host`.
+- **Filler** defaults to Spotify's "Throwback Party", shuffled, and its songs are matched in the background at startup. You can change it from `/host`.
 - **Search fallback:** if YouTube ever throttles Render's datacenter IP, the server asks the home agent to run the lookup from your home connection. It's the same interface, so it switches automatically.
 
 ## TV: video and lyrics
@@ -167,3 +167,15 @@ and every skip pressed Pear's own "next", which just moved autoplay along.
   and bans that the host changed before the party PC was back are kept; everything else comes from the backup.
 - **The shared cap on wrong PINs doesn't apply to the party PC's own address**, or to one that signed in before. Without
   that, anyone could lock the host out by guessing. The cap per address still applies to everyone.
+
+## Dec 26, 2026: after the Christmas party
+
+- **A song and its music video are one song.** YouTube Music has a Song/Video switch. On Video, a song we ask for plays
+  as its official video, under another id. The agent took that for a different song and started it again, forever: on
+  Dec 25 that made the jukebox unusable. Now either id counts as the song that was asked for, and the position is
+  converted to the song's own time, so lyrics and the TV's video stay in step.
+- **No song is started more than three times in a row without coming on.** Then it is passed over, whatever the reason:
+  one song must never hold up the queue or the skip button.
+- **No Christmas.** Midnight blue instead of evergreen, marquee lamps instead of string lights. The old default playlist,
+  "Christmas Hits", is ignored when it comes from the old settings or an old backup, because nobody chose it there. A
+  host can still pick it on `/host`, and then it stays.

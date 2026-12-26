@@ -1,6 +1,6 @@
 // Minimal service worker: makes the guest page installable (needed for the Android share target) and keeps
 // the app shell available on a flaky signal. Never caches API calls or websockets.
-const CACHE = "jukebox-v2";
+const CACHE = "jukebox-v3";
 const MAX_ASSETS = 40; // a few versions' worth: old ones are dropped first
 
 self.addEventListener("install", (e) => {

@@ -98,6 +98,7 @@ class Guest:
                    muted=d.get("muted", False), banned=d.get("banned", False))
 
 
+CHRISTMAS_HITS = "37i9dQZF1DX0Yxoavh5qJV"  # the party playlist until Dec 26, 2026, chosen by nobody: the default
 TV_MODES = ("video_lyrics", "lyrics", "video", "info")
 
 
@@ -110,7 +111,7 @@ class Rules:
     recent_played_block_minutes: int = 90
     fairness_window: int = 5  # top N positions where a single guest is capped
     fairness_max_in_window: int = 2
-    christmas_only: bool = False
+    theme: str = ""  # shown to everyone ("80s and 90s"); it never blocks a song
     allow_downvotes: bool = True
     adds_paused: bool = False
     tv_mode: str = "video_lyrics"
@@ -164,12 +165,16 @@ class Rules:
                 out[k] = int(num(k, v, *ints[k]))
             elif k == "skip_threshold":
                 out[k] = num(k, v, 0.05, 1.0)
-            elif k in ("christmas_only", "allow_downvotes", "adds_paused"):
+            elif k in ("allow_downvotes", "adds_paused"):
                 if not isinstance(v, bool):
                     raise ValueError(f"{k} must be on or off")
                 out[k] = v
             elif k == "tv_mode" and v in TV_MODES or k == "lyrics_size" and v in ("s", "m", "l", "xl"):
                 out[k] = v
+            elif k == "theme":
+                if not isinstance(v, str):
+                    raise ValueError(f"{k} must be words")
+                out[k] = " ".join("".join(c if c.isprintable() else " " for c in v).split())[:40].strip()
             elif k == "speaker_delay":
                 out[k] = round(num(k, v, 0.0, 3.0) * 4) / 4
             elif k in ("lyrics_offset", "video_offset"):

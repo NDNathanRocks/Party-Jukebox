@@ -66,7 +66,7 @@ class SkipBody(BaseModel):
     video_id: str | None = Field(default=None, max_length=64)  # the song the guest was looking at
 
 
-REACTIONS = ("🔥", "❤️", "🎉", "😂", "👏", "🎄")
+REACTIONS = ("🔥", "❤️", "🎉", "😂", "👏", "🕺")
 
 
 class ReactBody(BaseModel):

@@ -7,6 +7,8 @@ import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .models import CHRISTMAS_HITS
+
 
 def _load_env_files() -> None:
     """Load .env.local / .env from the repo root for local dev (no extra dependency)."""
@@ -41,6 +43,16 @@ def _secret(name: str) -> str:
     return secrets.token_urlsafe(24)
 
 
+PARTY_PLAYLIST = "https://open.spotify.com/playlist/37i9dQZF1DX7F6T2n2fegs"  # Spotify's "Throwback Party"
+
+
+def _default_filler() -> str:
+    """What plays when nobody has asked for anything. render.yaml used to put the Christmas playlist in the
+    settings, so finding it there says nothing about what the host wants (they can still pick it on /host)."""
+    v = os.environ.get("FILLER_URL")
+    return PARTY_PLAYLIST if v is None or CHRISTMAS_HITS in v else v
+
+
 @dataclass
 class Settings:
     host_pin: str = field(default_factory=lambda: _secret("HOST_PIN"))
@@ -49,8 +61,7 @@ class Settings:
     public_url: str = field(default_factory=lambda: os.environ.get("PUBLIC_URL", "").rstrip("/"))
     spotify_client_id: str = field(default_factory=lambda: os.environ.get("SPOTIFY_CLIENT_ID", ""))
     spotify_client_secret: str = field(default_factory=lambda: os.environ.get("SPOTIFY_CLIENT_SECRET", ""))
-    default_filler_url: str = field(default_factory=lambda: os.environ.get(
-        "FILLER_URL", "https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV"))
+    default_filler_url: str = field(default_factory=_default_filler)
     fallback_url: str = field(default_factory=lambda: os.environ.get("FALLBACK_URL", ""))
     static_dir: str = field(default_factory=lambda: os.environ.get(
         "STATIC_DIR", str(Path(__file__).resolve().parents[2] / "web" / "dist")))

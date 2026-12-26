@@ -3,7 +3,7 @@
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background: var(--pine);
+  background: var(--night-deep);
   font-size: 2vh;
   --lyr: 5.2vh;
 }
@@ -21,7 +21,7 @@
 .tv-ambient {
   position: absolute;
   inset: 0;
-  background: var(--evergreen);
+  background: var(--night);
 }
 .tv-ambient canvas {
   position: absolute;
@@ -67,15 +67,15 @@
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, var(--shade) 0%, rgba(11, 31, 23, 0.55) 40%, rgba(11, 31, 23, 0.4) 62%, var(--shade) 100%),
-    linear-gradient(0deg, rgba(11, 31, 23, 0.9) 0%, transparent 35%);
+    linear-gradient(90deg, var(--shade) 0%, rgba(13, 17, 38, 0.55) 40%, rgba(13, 17, 38, 0.4) 62%, var(--shade) 100%),
+    linear-gradient(0deg, rgba(13, 17, 38, 0.9) 0%, transparent 35%);
 }
 .tv.mode-video .tv-scrim {
   background:
-    linear-gradient(90deg, transparent 60%, rgba(11, 31, 23, 0.8) 100%),
+    linear-gradient(90deg, transparent 60%, rgba(13, 17, 38, 0.8) 100%),
     linear-gradient(0deg, var(--shade) 0%, transparent 30%);
 }
-.tv .garland {
+.tv .lights {
   --gh: 7vh;
 }
 
@@ -125,7 +125,7 @@
 .tv-paused b {
   display: block;
   font: 400 8vh/1.1 var(--serif);
-  color: var(--frost);
+  color: var(--mist);
   text-shadow: 0 0.2vh 2vh var(--dark);
 }
 .tv-paused span {
@@ -154,7 +154,7 @@
   font-size: var(--lyr);
   line-height: 1.12;
   letter-spacing: -0.01em;
-  color: var(--frost);
+  color: var(--mist);
   transform-origin: left center;
   transform: scale(0.86);
   transition: transform 0.6s var(--ease), opacity 0.6s, color 0.6s;
@@ -259,7 +259,7 @@
   margin-top: 0.8vh;
   font-size: 2.4vh;
   line-height: 1.25;
-  color: var(--frost);
+  color: var(--mist);
   overflow-wrap: anywhere;
 }
 /* nobody has asked for anything: the invitation gets the room the list would have had */
@@ -281,7 +281,7 @@
 .tv-next h2 small {
   float: right;
   font: 600 2.5vh/3.3vh var(--sans);
-  color: var(--sage);
+  color: var(--haze);
 }
 .tv-next h2 {
   margin: 0 0 1.1vh;
@@ -300,7 +300,7 @@
   inset: 0.45vh;
 }
 .tv .strip.house {
-  background: rgba(23, 57, 42, 0.92);
+  background: rgba(33, 42, 84, 0.92);
 }
 .tv .strip-art .art {
   width: 6.2vh;
@@ -396,7 +396,7 @@
   gap: 1vw;
   margin-top: 1.6vh;
   font-size: 2.5vh;
-  color: var(--frost);
+  color: var(--mist);
   font-variant-numeric: tabular-nums;
 }
 .tv-bar {
@@ -508,8 +508,8 @@
   gap: 1.4vh;
   padding: 1.2vh 1.4vh;
   border-radius: 0.4vh;
-  background: var(--frost);
-  color: var(--pine);
+  background: var(--mist);
+  color: var(--night-deep);
   font-size: 2.2vh;
   line-height: 1.2;
   box-shadow: 0 2vh 5vh var(--dark);
@@ -591,7 +591,7 @@
   z-index: 50;
   display: grid;
   place-items: center;
-  background: var(--pine);
+  background: var(--night-deep);
   animation: fade 0.6s;
 }
 @keyframes fade {
@@ -629,7 +629,7 @@
 }
 .tv-fallback p {
   font-size: 2.8vh;
-  color: var(--frost);
+  color: var(--mist);
   margin: 0;
   max-width: 36ch;
 }
@@ -640,7 +640,7 @@
   place-content: center;
   justify-items: center;
   gap: 1.6vh;
-  background: var(--evergreen);
+  background: var(--night);
   text-align: center;
 }
 .tv-boot .record {
@@ -669,7 +669,7 @@
 .tv-spot-back {
   position: absolute;
   inset: 0;
-  background: var(--pine);
+  background: var(--night-deep);
   animation: fade 300ms;
 }
 .tv-spot .record {
@@ -783,14 +783,14 @@
     transform: scale(1.5);
   }
 }
-/* three people or more: the room agrees, and it shows: a glow, and the string lights swell with it */
-.tv.cheer .garland .glows {
+/* three people or more: the room agrees, and it shows: a glow, and the lamps swell with it */
+.tv.cheer .lights .glows {
   animation: cheer 700ms ease-in-out infinite alternate;
 }
-.tv.cheer .garland .glows.g1 {
+.tv.cheer .lights .glows.g1 {
   animation-delay: -230ms;
 }
-.tv.cheer .garland .glows.g2 {
+.tv.cheer .lights .glows.g2 {
   animation-delay: -460ms;
 }
 @keyframes cheer {
@@ -812,7 +812,7 @@
   margin-top: 0.4vh;
   font-size: 2.2vh;
   font-weight: 700;
-  color: var(--frost);
+  color: var(--mist);
   background: var(--shade);
   padding: 0.2vh 1vh;
   border-radius: 0.4vh;

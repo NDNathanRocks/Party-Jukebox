@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../shared/api";
 import { BURST_MS, addReaction, addToCard, fmtTime, names, whyHere, type AddedCard, type Burst } from "../shared/logic";
-import { Garland } from "../shared/Garland";
+import { Lights } from "../shared/Lights";
 import { IconPause } from "../shared/icons";
 import { estPosition, useLive } from "../shared/live";
 import { Qr } from "../shared/Qr";
@@ -213,7 +213,7 @@ export default function Tv() {
       <VideoLayer media={media} audioVideoId={np?.video_id ?? null} getAudioPos={getVideoPos} playing={playing} enabled={showVideo} onShowing={setVideoOn}
                   onStatus={setVideoStatus} resync={resync} />
       <div className="tv-scrim" aria-hidden />
-      <Garland count={26} twinkle height={70} />
+      <Lights count={26} chase />
 
       {mode === "info" ? (
         <InfoMode joinUrl={joinUrl} upNext={upNext} total={st?.queue.length ?? 0} np={np} playing={playing} />
@@ -250,7 +250,7 @@ export default function Tv() {
         </>
       )}
 
-      {st?.rules.christmas_only && <div className="tv-ribbon">Christmas songs only tonight</div>}
+      {st?.rules.theme && <div className="tv-ribbon">Tonight's theme: {st.rules.theme}</div>}
       {st?.announcement && <div className={`tv-announce${st.announcement.length > 50 ? " long" : ""}`}>{st.announcement}</div>}
 
       {pick && (

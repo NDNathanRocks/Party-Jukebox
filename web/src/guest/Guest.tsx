@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, loadGuest, saveGuest, type GuestIdentity } from "../shared/api";
-import { Garland } from "../shared/Garland";
+import { Lights } from "../shared/Lights";
 import { useMedia } from "../shared/hooks";
 import { IconClose, IconList, IconMe, IconPlus } from "../shared/icons";
 import { estPosition, useLive } from "../shared/live";
@@ -182,7 +182,7 @@ function Party({ me, setMe }: { me: GuestIdentity; setMe: (g: GuestIdentity | nu
   return (
     <div className="g-app" data-tab={shown}>
       <header className="g-stage">
-        <Garland count={14} />
+        <Lights count={14} />
         <h1 className="sr-only">Party Jukebox</h1>
         <NowPlaying st={st} offset={live.offset} onErr={onErr} say={say} />
         {st?.now_playing && !st.me?.banned && <Reactions onErr={onErr} />}
@@ -298,7 +298,7 @@ function Unreachable({ retry }: { retry: () => void }) {
   const offline = navigator.onLine === false;
   return (
     <main className="g-join">
-      <Garland count={12} />
+      <Lights count={12} />
       <div className="g-join-card" role="alert">
         <span className="g-still" aria-hidden />
         <h1>{offline ? "You're offline" : "Can't reach the jukebox"}</h1>
@@ -331,7 +331,7 @@ function Banners({ st, connected, struggling, retry, annGone, hideAnn }: Banners
   if (st.me?.banned) items.push({ key: "ban", text: "The host has removed you from the jukebox.", tone: "warn" });
   const ann = st.announcement !== annGone && st.announcement;
   if (ann) items.push({ key: "ann", text: st.announcement });
-  if (st.rules.christmas_only) items.push({ key: "xmas", text: "The host asked for Christmas songs tonight." });
+  if (st.rules.theme) items.push({ key: "theme", text: `Tonight's theme: ${st.rules.theme}` });
   if (st.rules.adds_paused) items.push({ key: "paused", text: "Requests are paused for a moment. You can still vote." });
   if (st.me?.muted) items.push({ key: "muted", text: "The host has paused your requests. You can still vote." });
   if (connected && !st.player.online) items.push({ key: "player", text: "The music player is reconnecting. Your songs are safe.", tone: "warn" });

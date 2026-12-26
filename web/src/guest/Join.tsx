@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ApiError, api, saveGuest, type GuestIdentity } from "../shared/api";
-import { Garland } from "../shared/Garland";
+import { Lights } from "../shared/Lights";
 import { Spinner } from "../shared/ui";
 
 export function Join({ onJoined }: { onJoined: (g: GuestIdentity) => void }) {
@@ -29,7 +29,7 @@ export function Join({ onJoined }: { onJoined: (g: GuestIdentity) => void }) {
   };
   return (
     <main className="g-join">
-      <Garland count={12} />
+      <Lights count={12} />
       <span className="g-bigdisc" aria-hidden />
       <form onSubmit={submit} className="g-join-card">
         <h1>Pick the music tonight</h1>

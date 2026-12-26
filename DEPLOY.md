@@ -18,7 +18,7 @@ This takes about 20 minutes and costs $0. You need a GitHub account, a Render ac
 | `PUBLIC_URL` | `https://<your-service>.onrender.com` (the address on the QR code) |
 | `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` | optional; from developer.spotify.com → Dashboard → Create app (Web API). Without them, Spotify links still work through the public embed page. |
 | `FALLBACK_URL` | your collaborative YouTube Music playlist link (can also be set in `/host`) |
-| `FILLER_URL` | optional; the default is Spotify "Christmas Hits" |
+| `FILLER_URL` | optional; the default is Spotify "Throwback Party" |
 
 4. Optional: in Settings, set **Health Check Path** to `/healthz`.
 5. Deploy. Open `https://<service>.onrender.com/healthz`; it should return `{"ok":true,...}`.

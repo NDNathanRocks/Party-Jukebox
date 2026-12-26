@@ -498,6 +498,53 @@ async def test_songs_from_a_trial_evening_dont_start_the_party(tmp_path):
         await r.stop_server()
 
 
+# ------------------------------------------------------- after Christmas
+def _backup(url: str, rules: dict) -> dict:
+    e = PartyEngine(clock=Clock())
+    e.filler.name, e.filler.source_url, e.filler.tracks = "Some list", url, [T(1), T(2)]
+    snap = e.snapshot()
+    snap["rules"] = {**{k: v for k, v in snap["rules"].items() if k != "theme"}, **rules}
+    return snap
+
+
+@pytest.mark.parametrize("same_party", [True, False])
+def test_a_backup_from_before_doesnt_bring_the_christmas_playlist_back(same_party):
+    old = "https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV"
+    e = PartyEngine(clock=Clock())
+    e.filler.name, e.filler.tracks = "Throwback Party", [T(5)]
+    e.recover(_backup(old, {"christmas_only": True, "max_waiting_per_guest": 20}), same_party)
+    assert e.filler.name == "Throwback Party"
+    assert e.rules.max_waiting_per_guest == 20 and e.rules.theme == ""  # the host's other settings stay
+    # a list the host picked stays, and so does the Christmas one if they pick it from now on
+    for snap in (_backup("https://open.spotify.com/playlist/mine", {"christmas_only": False}), _backup(old, {"theme": "Xmas"})):
+        e = PartyEngine(clock=Clock())
+        e.recover(snap, same_party)
+        assert e.filler.name == "Some list"
+
+
+def test_the_christmas_playlist_left_in_the_live_settings_isnt_used(monkeypatch):
+    from app.config import PARTY_PLAYLIST, Settings
+    monkeypatch.setenv("FILLER_URL", "https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV")
+    assert Settings().default_filler_url == PARTY_PLAYLIST
+    monkeypatch.setenv("FILLER_URL", "https://open.spotify.com/playlist/mine")
+    assert Settings().default_filler_url.endswith("mine")
+    monkeypatch.setenv("FILLER_URL", "")
+    assert Settings().default_filler_url == ""  # none at all
+    monkeypatch.delenv("FILLER_URL")
+    assert Settings().default_filler_url == PARTY_PLAYLIST
+
+
+def test_tonights_theme_is_shown_and_blocks_nothing():
+    e = PartyEngine(clock=Clock())
+    e.update_rules({"theme": "  80s\n and\t90s  "})
+    assert e.public_state()["rules"]["theme"] == "80s and 90s"
+    e.update_rules({"theme": "x" * 200})
+    assert len(e.rules.theme) == 40
+    with pytest.raises(ValueError):
+        e.update_rules({"theme": 5})
+    assert e.add(e.join("Ana").id, T(1))
+
+
 # ------------------------------------------------------------- fairness
 def test_votes_beat_a_third_song_when_only_the_last_one_is_within_the_limit():
     e = PartyEngine(clock=Clock())

@@ -1,21 +1,21 @@
-/* One token set for the phone, the host page and the TV. The world: a jukebox in a room at Christmas. Evergreen
-   cabinet, warm bulbs, and paper title strips printed in red. */
+/* One token set for the phone, the host page and the TV. The world: a jukebox in a dark room, mid-party. Midnight
+   blue cabinet, a row of marquee lamps, and paper title strips printed in red. */
 :root {
   /* cabinet */
-  --evergreen: #10281e;
-  --pine: #0b1f17;
-  --pine-2: #17392a;
-  --frost: #e9f0ea;
-  --sage: #9db3a6;
-  --line: rgba(233, 240, 234, 0.13);
-  --pine-3: #24503c;
-  --felt: rgba(233, 240, 234, 0.1); /* quiet controls; one step up when hovered */
-  --felt-2: rgba(233, 240, 234, 0.18);
-  --line-2: rgba(233, 240, 234, 0.4);
-  --shade: rgba(11, 31, 23, 0.86); /* behind words over pictures */
-  --dark: rgba(3, 12, 8, 0.5); /* the TV's shadows */
-  --vinyl: #0a0f0d;
-  --vinyl-2: #1a221e;
+  --night: #151b38;
+  --night-deep: #0d1126;
+  --night-2: #212a54;
+  --mist: #edeff8;
+  --haze: #a9b2d3;
+  --line: rgba(237, 239, 248, 0.13);
+  --night-3: #33407a;
+  --felt: rgba(237, 239, 248, 0.1); /* quiet controls; one step up when hovered */
+  --felt-2: rgba(237, 239, 248, 0.18);
+  --line-2: rgba(237, 239, 248, 0.4);
+  --shade: rgba(13, 17, 38, 0.86); /* behind words over pictures */
+  --dark: rgba(4, 6, 18, 0.5); /* the TV's shadows */
+  --vinyl: #0b0c12;
+  --vinyl-2: #1c1e28;
   /* light */
   --gold: #f2c14e;
   --gold-lit: #ffd977;
@@ -26,11 +26,11 @@
   /* title strips */
   --paper: #f6edd6;
   --paper-lit: #ffe7a6;
-  --ink: #1b2a21;
+  --ink: #1c2140;
   --ink-2: #5a5038;
   --print: #a5321f;
   --print-line: rgba(165, 50, 31, 0.44);
-  --ink-line: rgba(27, 42, 33, 0.35);
+  --ink-line: rgba(28, 33, 64, 0.35);
   --paper-hi: #fff8e6;
   /* states */
   --red: #c8473d;
@@ -63,9 +63,9 @@
   --r-sm: 8px;
   --r-full: 999px;
 
-  --e-1: 0 2px 5px rgba(3, 12, 8, 0.35);
-  --e-2: 0 8px 20px rgba(3, 12, 8, 0.4);
-  --e-3: 0 16px 44px rgba(3, 12, 8, 0.55);
+  --e-1: 0 2px 5px rgba(4, 6, 18, 0.35);
+  --e-2: 0 8px 20px rgba(4, 6, 18, 0.4);
+  --e-3: 0 16px 44px rgba(4, 6, 18, 0.55);
 
   --press: 110ms;
   --quick: 200ms;
@@ -81,8 +81,8 @@
 html,
 body {
   margin: 0;
-  background: var(--evergreen);
-  color: var(--frost);
+  background: var(--night);
+  color: var(--mist);
   font-family: var(--sans);
   font-size: 100%;
   line-height: 1.4;
@@ -125,7 +125,7 @@ button:disabled {
 }
 ::selection {
   background: var(--gold);
-  color: var(--pine);
+  color: var(--night-deep);
 }
 :focus-visible {
   outline: 3px solid var(--gold);
@@ -141,7 +141,7 @@ button:disabled {
 }
 .boot-bg {
   min-height: 100vh;
-  background: var(--evergreen);
+  background: var(--night);
 }
 .crash {
   min-height: 100vh;
@@ -157,8 +157,8 @@ button:disabled {
   color: var(--gold);
 }
 
-/* ---------- string lights ---------- */
-.garland {
+/* ---------- marquee lamps ---------- */
+.lights {
   --gh: 46px;
   position: absolute;
   inset: 0 0 auto 0;
@@ -168,49 +168,54 @@ button:disabled {
   z-index: 5;
   contain: layout size;
 }
-.garland svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.garland path {
-  fill: none;
-  stroke: rgba(5, 14, 9, 0.9);
-  stroke-width: 1.6;
-}
-.garland .glow {
+.lights::before {
+  /* the rail they sit on */
+  content: "";
   position: absolute;
-  width: calc(var(--gh) * 0.5);
-  height: calc(var(--gh) * 0.6);
-  margin: calc(var(--gh) * -0.3) 0 0 calc(var(--gh) * -0.25);
-  border-radius: 50%;
-  background: radial-gradient(closest-side, var(--c), transparent);
+  inset: 0 0 auto;
+  height: calc(var(--gh) * 0.22);
+  background: linear-gradient(var(--night-deep), var(--night-2));
+  border-bottom: 1px solid var(--line);
 }
-.garland .glows {
+.lights i {
+  --d: calc(var(--gh) * 0.22);
+  position: absolute;
+  top: calc(var(--gh) * 0.22);
+  width: var(--d);
+  height: var(--d);
+  margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2);
+  border-radius: 50%;
+}
+.lights .lamp {
+  background: radial-gradient(circle, var(--paper-hi) 30%, var(--gold-lit));
+}
+.lights .glow {
+  --d: calc(var(--gh) * 0.95);
+  background: radial-gradient(closest-side, var(--gold), transparent);
+}
+.lights .glows {
   position: absolute;
   inset: 0;
-  opacity: 0.55;
+  opacity: 0.4;
 }
-.garland.twinkle .glows {
+.lights.chase .glows {
   will-change: opacity;
-  animation: twinkle 5.5s ease-in-out infinite;
+  animation: chase 4.8s ease-in-out infinite;
 }
-.garland.twinkle .glows.g1 {
-  animation-duration: 6.5s;
-  animation-delay: -2.2s;
+.lights.chase .glows.g1 {
+  animation-delay: -3.2s;
 }
-.garland.twinkle .glows.g2 {
-  animation-duration: 4.8s;
-  animation-delay: -3.9s;
+.lights.chase .glows.g2 {
+  animation-delay: -1.6s;
 }
-@keyframes twinkle {
+@keyframes chase {
   0%,
+  70%,
   100% {
-    opacity: 0.6;
+    opacity: 0.12;
   }
-  50% {
-    opacity: 0.15;
+  30% {
+    opacity: 0.7;
   }
 }
 
@@ -222,8 +227,8 @@ button:disabled {
   overflow: hidden;
   flex: none;
   border-radius: var(--r-xs);
-  background: var(--pine-2);
-  color: var(--sage);
+  background: var(--night-2);
+  color: var(--haze);
 }
 .art > svg {
   width: 45%;
@@ -271,7 +276,7 @@ button:disabled {
   height: 100%;
   border-radius: 50%;
   background:
-    radial-gradient(circle, var(--pine) 0 3.5%, var(--gold) 4% 9%, var(--red) 9.5% 30%, transparent 31%),
+    radial-gradient(circle, var(--night-deep) 0 3.5%, var(--gold) 4% 9%, var(--red) 9.5% 30%, transparent 31%),
     conic-gradient(from 20deg, transparent 0 8%, rgba(255, 255, 255, 0.2) 13%, transparent 19% 50%, rgba(255, 255, 255, 0.15) 62%, transparent 70%),
     repeating-radial-gradient(circle, var(--vinyl) 0 1.5px, var(--vinyl-2) 2px 3px);
 }
@@ -296,7 +301,7 @@ button:disabled {
   font-weight: 700;
   white-space: nowrap;
   background: var(--gold);
-  color: var(--pine);
+  color: var(--night-deep);
   transition: transform var(--press) ease-out, opacity var(--quick), background-color var(--quick);
 }
 .btn:active:not(:disabled) {
@@ -304,14 +309,14 @@ button:disabled {
 }
 .btn:disabled {
   background: var(--felt);
-  color: var(--sage);
+  color: var(--haze);
 }
 .btn[aria-busy="true"] {
   pointer-events: none;
 }
 .btn.ghost {
   background: var(--felt);
-  color: var(--frost);
+  color: var(--mist);
 }
 .btn.danger {
   background: var(--red);
@@ -324,12 +329,12 @@ button:disabled {
   padding: 0 14px;
   border-radius: var(--r-sm);
   border: 1px solid var(--line-2);
-  background: var(--pine);
+  background: var(--night-deep);
   font-size: var(--t-md); /* 16px or iOS zooms in */
   caret-color: var(--gold);
 }
 .field::placeholder {
-  color: var(--sage);
+  color: var(--haze);
   opacity: 1;
 }
 .field:focus {
@@ -466,16 +471,16 @@ button:disabled {
 }
 /* songs nobody can act on: a blank strip with the room showing through */
 .strip.house {
-  background: var(--pine-2);
-  color: var(--frost);
+  background: var(--night-2);
+  color: var(--mist);
   box-shadow: none;
 }
 .strip.house::after {
-  border-color: var(--sage);
+  border-color: var(--haze);
   opacity: 0.3;
 }
 .strip.house :is(.strip-sub, .strip-end, .strip-sub b, .strip-end b) {
-  color: var(--sage);
+  color: var(--haze);
 }
 .strip.house .strip-sub {
   border-color: var(--line);
@@ -485,7 +490,7 @@ button:disabled {
   height: 66px;
   margin-bottom: 6px;
   border-radius: var(--r-xs);
-  background: var(--pine-2);
+  background: var(--night-2);
   animation: breathe 1.6s ease-in-out calc(var(--i) * 110ms) infinite alternate;
 }
 @keyframes breathe {
@@ -516,11 +521,11 @@ button:disabled {
   min-width: 44px;
   height: 46px;
   border-radius: var(--r-xs);
-  background: linear-gradient(var(--pine-3), var(--pine-2));
-  color: var(--frost);
+  background: linear-gradient(var(--night-3), var(--night-2));
+  color: var(--mist);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  box-shadow: 0 3px 0 var(--pine), 0 4px 7px var(--ink-line);
+  box-shadow: 0 3px 0 var(--night-deep), 0 4px 7px var(--ink-line);
   transition: transform var(--press) ease-out, box-shadow var(--press) ease-out;
 }
 .key.up {
@@ -534,7 +539,7 @@ button:disabled {
 .key:active:not(:disabled),
 .key.on {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--pine), 0 1px 3px var(--ink-line);
+  box-shadow: 0 1px 0 var(--night-deep), 0 1px 3px var(--ink-line);
 }
 .key.on {
   background: linear-gradient(var(--gold-lit), var(--gold));

@@ -37,12 +37,12 @@ This version has no built-in PIN or agent token: anything not set on Render lock
 
 - [ ] On the TV's PC, open https://party-jukebox-gkzm.onrender.com/tv in Chrome or Edge, then **double-click for fullscreen** (or press F11).
 - [ ] Click once anywhere on the page so the browser allows the muted video to autoplay.
-- [ ] If Pear has nothing loaded, the filler playlist ("Christmas Hits") starts by itself within a few seconds. If Pear is sitting **paused** on a song (it was left paused on "Last Christmas" after tonight's test), press **Play** on `/host` or in Pear: the jukebox never overrides a pause you made.
+- [ ] If Pear has nothing loaded, the party playlist ("Throwback Party", unless you picked another) starts by itself within a few seconds. If Pear is sitting **paused** on a song, press **Play** on `/host` or in Pear: the jukebox never overrides a pause you made.
 - [ ] The TV shows the song, lyrics, the video where an in-sync official one exists, and the QR code.
 
 ## 4. Two phones (5 minutes)
 
-- [ ] **Phone A (on Wi-Fi):** scan the TV's QR code, enter a name, search "jingle bell rock", add it. A toast appears on the TV within a second.
+- [ ] **Phone A (on Wi-Fi):** scan the TV's QR code, enter a name, search "dancing queen", add it. A toast appears on the TV within a second.
 - [ ] **Phone B (mobile data, Wi-Fi off):** scan, join, and paste a Spotify song link (in Spotify: Share → Copy link, then tap **Paste link**). Add it.
 - [ ] On phone A, vote up phone B's song: the order changes on both phones and on the TV.
 - [ ] On both phones, tap **Skip**. With 2 active guests, 2 votes are needed, and the next song starts.
