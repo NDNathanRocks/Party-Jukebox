@@ -556,7 +556,8 @@ class PartyEngine:
 
     def update_position(self, position: float, is_playing: bool | None = None) -> None:
         if self.now_playing:
-            self.now_playing.position = max(0.0, float(position))
+            # (below zero: the song's video is on, and the song in it hasn't begun)
+            self.now_playing.position = max(-600.0, float(position))
             self.now_playing.position_at = self.clock()
             if is_playing is not None:
                 self.now_playing.is_playing = is_playing

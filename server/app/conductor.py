@@ -40,6 +40,7 @@ class Conductor:
         self.handed: str | None = None  # video id given to the player as "next"
         self.handed_track: Track | None = None
         self.misses: dict[str, int] = {}  # video id -> times the player was given it but didn't play it
+        self.no_starts: dict[str, int] = {}  # times a song was started and didn't come on, though the player answered
         self.fail_streak = 0  # player commands failed in a row: back off so a struggling player isn't hammered
         self.skip_for: str | None = None  # a skip of this (current) video id is owed: retried until it happens
         self.skip_tries = 0
@@ -257,6 +258,7 @@ class Conductor:
         )
         missed: Track | None = None
         self.misses.pop(vid, None)  # it plays: an earlier hiccup doesn't count against it
+        self.no_starts.pop(vid, None)
         if self.handed == vid:
             self.handed = None
         elif self.handed:
@@ -431,9 +433,8 @@ class Conductor:
                 self._release_handed()
                 if "unplayable" in err:
                     await self._on_unplayable(track)
-                elif "skipped the song" in err:
+                elif "skipped the song" in err or self._never_starts(track, err):
                     await self._missed(track)  # it played something else instead: ours can't play here
-                # "did not start (no response)" is a slow or stuck player, not a bad song: just try later
                 self.fail_streak += 1
                 self.notify()
                 return False
@@ -451,6 +452,17 @@ class Conductor:
             if action == "play_now" and self.host_paused:
                 self._spawn(self._pause_again())
             return True
+
+    def _never_starts(self, track: Track, err: str) -> bool:
+        """The player answers, but this song doesn't come on. Once or twice that's a slow player and it is just
+        tried again. After that it's this song, and the room must not hear it start over and over."""
+        if "did not start" not in err:
+            return False
+        vid = track.video_id
+        n = self.no_starts[vid] = self.no_starts.get(vid, 0) + 1
+        if len(self.no_starts) > 500:
+            self.no_starts.pop(next(iter(self.no_starts)))
+        return n >= 3 or vid in self.misses
 
     async def _pause_again(self) -> None:
         """Pause was pressed while this song was being started, and starting it pressed play."""

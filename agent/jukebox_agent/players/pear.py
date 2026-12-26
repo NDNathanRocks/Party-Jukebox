@@ -50,17 +50,39 @@ def _renderer(item: dict[str, Any]) -> dict[str, Any]:
     ) or {}
 
 
-def queue_video_ids(queue: dict[str, Any]) -> tuple[list[str], int]:
-    """Return (video ids in queue order, index of the selected item or -1)."""
-    ids, sel = [], -1
+def _versions(item: dict[str, Any]) -> list[dict[str, Any]]:
+    """An entry's versions, the one it lists first in front: the song and, often, its official video."""
+    w = item.get("playlistPanelVideoWrapperRenderer") or {}
+    rest = [(c.get("counterpartRenderer") or {}).get("playlistPanelVideoRenderer") or {} for c in w.get("counterpart") or []]
+    return [r for r in (_renderer(item), *rest) if r]
+
+
+def queue_entries(queue: dict[str, Any]) -> tuple[list[list[str]], int]:
+    """Return (every id each entry goes by, index of the selected entry or -1). With YouTube Music's switch on
+    "Video", an entry that has played lists the video first and has the mark on the song, or the other way round."""
+    entries, sel, other = [], -1, -1
     for i, item in enumerate(queue.get("items") or []):
-        r = item.get("playlistPanelVideoRenderer") or (
-            (item.get("playlistPanelVideoWrapperRenderer") or {}).get("primaryRenderer", {}).get("playlistPanelVideoRenderer")
-        ) or {}
-        ids.append(r.get("videoId"))
-        if r.get("selected"):
+        vs = _versions(item)
+        entries.append([v["videoId"] for v in vs if v.get("videoId")])
+        if vs and vs[0].get("selected"):
             sel = i
-    return ids, sel
+        elif any(v.get("selected") for v in vs):
+            other = i
+    return entries, sel if sel >= 0 else other
+
+
+def queue_video_ids(queue: dict[str, Any]) -> tuple[list[str | None], int]:
+    """Return (video ids in queue order, index of the selected item or -1)."""
+    entries, sel = queue_entries(queue)
+    return [e[0] if e else None for e in entries], sel
+
+
+def _kind(renderer: dict[str, Any]) -> str:
+    """"ATV" for a song, "OMV" for an official video, ..."""
+    x: Any = renderer.get("navigationEndpoint")
+    for key in ("watchEndpoint", "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig"):
+        x = (x or {}).get(key)
+    return str((x or {}).get("musicVideoType") or "").removeprefix("MUSIC_VIDEO_TYPE_")
 
 
 def _len_seconds(text: str | None) -> int:
@@ -102,6 +124,8 @@ def queue_counterparts(queue: dict[str, Any], limit: int | None = None) -> list[
                                  int(seg["durationMilliseconds"]) / 1000])
                 except (KeyError, ValueError, TypeError):
                     continue
+            if _kind(cv) == "ATV" and _kind(prim) not in ("", "ATV"):  # the other way round: it played as the video
+                prim, cv, segs = cv, prim, [[b, a, d] for a, b, d in segs]
             if prim.get("videoId") and cv.get("videoId") and segs:
                 out.append({"video_id": prim["videoId"], "mv_id": cv["videoId"],
                             "mv_duration": _len_seconds(((cv.get("lengthText") or {}).get("runs") or [{}])[0].get("text")),
@@ -130,6 +154,13 @@ class PearPlayer:
         self._changed = asyncio.Event()
         self._last_video: str | None = None
         self._starts: list[str] = []  # songs that came on lately, in order
+        # YouTube Music's Song/Video switch: on "Video", a song we ask for plays as its official video, which has
+        # another id and starts a little earlier or later. To the server it stays the song it asked for.
+        self._raw: str | None = None  # the id YouTube Music itself gives what's on
+        self._shift = 0.0  # seconds to add to its positions to get the song's
+        self._asked: dict[str, None] = {}  # what we were asked for, latest last
+        self._due: str | None = None  # the last of them, until it starts
+        self._pairs: dict[str, dict[str, float]] = {}  # id -> the other version's id -> seconds it is ahead
         self._emit: Emit | None = None
         self._q_cache: tuple[float, dict[str, Any]] | None = None
         self._pairs_task: asyncio.Task | None = None
@@ -211,15 +242,24 @@ class PearPlayer:
         positions on play/pause. So the clock starts at VIDEO_CHANGED and Pear's numbers only move it when
         they disagree by more than JUMP seconds (a real seek or a stall), never for rounding noise.
         """
-        t, vol = m.get("type"), m.get("volume")
+        t, vol, now = m.get("type"), m.get("volume"), time.time()
         if isinstance(vol, (int, float)) and int(vol) != self.vol:
             self.vol = int(vol)
             await emit({"type": "volume", "volume": self.vol})
         if t == "PLAYER_INFO" and not m.get("song"):
-            self._track = self._last_video = None  # just started, nothing loaded
+            self._track = self._last_video = self._raw = None  # just started, nothing loaded
             await emit({"type": "empty"})
         elif t in ("PLAYER_INFO", "VIDEO_CHANGED") and m.get("song"):
             tr = _song_to_track(m["song"], m.get("position"), m.get("isPlaying", True if t == "VIDEO_CHANGED" else None))
+            raw = tr["video_id"]
+            if t == "VIDEO_CHANGED" or raw != self._raw:  # (else what's on is only told again)
+                tr["video_id"], self._shift = await self._asked_as(raw)
+            else:
+                tr["video_id"] = self._last_video
+            self._raw = raw
+            if tr["duration"]:
+                tr["duration"] = round(tr["duration"] + self._shift)
+            tr["position"] += self._shift
             same = self._track is not None and self._track.get("video_id") == tr["video_id"]
             if t == "PLAYER_INFO":
                 back, away = self._lost_at is not None, time.time() - (self._lost_at or time.time())
@@ -234,12 +274,14 @@ class PearPlayer:
                     return
             if t == "VIDEO_CHANGED":
                 tr["is_playing"] = True
-                tr["position"] = 0.0
-            self._track, self._pos_at = tr, time.time()
+                tr["position"] = self._shift
+            self._track, self._pos_at = tr, now
             self._last_video = tr["video_id"]
+            if self._due == tr["video_id"]:
+                self._due = None
             self._starts = [*self._starts[-20:], tr["video_id"]]
             self._changed.set()
-            await emit(tr)
+            await emit(self.current())
             self._send_pairs_soon(emit)
         elif t in ("PLAYER_STATE_CHANGED", "POSITION_CHANGED"):
             if not self._track:
@@ -249,13 +291,85 @@ class PearPlayer:
             reported = m.get("position")
             pos, jumped = own, False
             if isinstance(reported, (int, float)) and reported > 0:
-                guess = float(reported) + 0.5  # Pear floors to whole seconds
+                guess = float(reported) + 0.5 + self._shift  # Pear floors to whole seconds
                 if abs(guess - own) > self.JUMP:
                     pos, jumped = guess, True
             self._track["position"] = pos
             self._track["is_playing"] = playing
             self._pos_at = time.time()
             await emit({"type": "position", "position": pos, "is_playing": playing, "seeked": jumped})
+
+    # ------------------------------------------------------------ one song, two ids
+    def _ask(self, video_id: str) -> None:
+        self._asked.pop(video_id, None)
+        self._asked[video_id] = None
+        self._due = video_id
+        if len(self._asked) > 300:
+            del self._asked[next(iter(self._asked))]
+
+    def _learn(self, q: dict[str, Any]) -> None:
+        """Remember which video goes with which song."""
+        for item in q.get("items") or []:
+            vs = _versions(item)
+            if len(vs) < 2 or not vs[0].get("videoId"):
+                continue
+            a = vs[0]["videoId"]
+            for cp, v in zip((item["playlistPanelVideoWrapperRenderer"]).get("counterpart") or [], vs[1:], strict=False):
+                b = v.get("videoId")
+                if not b or b == a:
+                    continue
+                try:
+                    seg = cp["segmentMap"]["segment"][0]
+                    ahead = (int(seg["counterpartVideoStartTimeMilliseconds"]) - int(seg["primaryVideoStartTimeMilliseconds"])) / 1000
+                except (KeyError, IndexError, ValueError, TypeError):
+                    ahead = 0.0
+                self._pairs.setdefault(a, {})[b] = ahead
+                self._pairs.setdefault(b, {})[a] = -ahead
+        while len(self._pairs) > 4000:
+            del self._pairs[next(iter(self._pairs))]
+
+    def _same(self, a: str | None, b: str | None) -> bool:
+        return a is not None and (a == b or b in self._pairs.get(a, {}))
+
+    def _known_as(self, raw: str) -> tuple[str, float] | None:
+        """What we asked for that ``raw`` is a version of, and the seconds to add to its positions."""
+        name = next((v for v in reversed(self._asked) if self._same(v, raw)), None)
+        return None if name is None else (name, self._pairs[raw][name] if name != raw else 0.0)
+
+    async def _asked_as(self, raw: str) -> tuple[str, float]:
+        known = self._known_as(raw)
+        due = self._due
+        if known or not due:
+            return known or (raw, 0.0)
+        try:
+            q = await self._queue()
+        except Exception as e:  # noqa: BLE001 - then it's taken for what it says it is
+            log.debug("queue read to place %s failed: %s", raw, e)
+            return raw, 0.0
+        known = self._known_as(raw)
+        if known:
+            return known
+        entries, sel = queue_entries(q)
+        if sel >= 0 and due in entries[sel] and not any(raw in e for e in entries):
+            # Our entry is the one that's on, and what plays isn't in the queue at all: it's ours by another id.
+            # (A song that was skipped would have the next entry on instead.)
+            log.info("%s plays as %s", due, raw)
+            self._pairs.setdefault(due, {})[raw] = 0.0
+            self._pairs.setdefault(raw, {})[due] = 0.0
+            return due, 0.0
+        return raw, 0.0
+
+    def _names(self, q: dict[str, Any], video_id: str | None = None) -> tuple[list[str | None], int]:
+        """Like queue_video_ids, with every entry that is a version of ``video_id`` (or else of what's on) called that."""
+        entries, sel = queue_entries(q)
+        want = video_id or self._last_video
+
+        def name(e: list[str]) -> str | None:
+            if any(self._same(want, v) for v in e) or (video_id is None and self._raw in e):
+                return want
+            return e[0] if e else None
+
+        return [name(e) for e in entries], sel
 
     def hello_sent(self) -> None:
         """The server may have restarted and forgotten the song/video pairs."""
@@ -268,6 +382,7 @@ class PearPlayer:
             return self._q_cache[1]
         r = await self._req("GET", "/queue")
         q = (r.json() if r.status_code == 200 else {}) or {}
+        self._learn(q)
         self._q_cache = (time.time(), q)
         return q
 
@@ -298,7 +413,7 @@ class PearPlayer:
         """Every hand-off adds to Pear's queue and nothing leaves it: by late evening it held 239 songs (3.8 MB
         per read, ~1 s of Pear's time each) and Pear's page bogged down. Take a few already-played songs off
         the front after each song change, so it stays small."""
-        ids, sel = queue_video_ids(q)
+        ids, sel = self._names(q)
         if self.standby or sel < 0 or ids[sel] != self._last_video:
             return  # Pear's "selected" mark isn't on what's playing: don't trust the indexes
         n = min(self.TRIM_PER_SONG, sel - self.KEEP_PLAYED)
@@ -341,7 +456,7 @@ class PearPlayer:
         while True:
             q = await self._queue()
             items = q.get("items") or []
-            ids, sel = queue_video_ids(q)
+            ids, sel = self._names(q, video_id)
             spots = [i for i, v in enumerate(ids) if v == video_id and (i > sel or not ahead_only)]
             # An insert lands right after the current song. A copy further down is another one (autoplay's own list
             # may hold it), so that doesn't count until the time is up.
@@ -363,7 +478,7 @@ class PearPlayer:
     async def _already_next(self, video_id: str) -> bool:
         """Is video_id already the entry right after the current song? (A command retried after a timeout:
         Pear did the insert, it was just slow to say so.)"""
-        ids, sel = queue_video_ids(await self._queue(max_age=5))
+        ids, sel = self._names(await self._queue(max_age=5), video_id)
         return sel >= 0 and sel + 1 < len(ids) and ids[sel + 1] == video_id
 
     async def _insert_next(self, video_id: str, wait: float) -> int | None:
@@ -377,6 +492,7 @@ class PearPlayer:
         return await self._check_inserted(video_id, wait=wait)
 
     async def queue_next(self, video_id: str, **meta: Any) -> None:
+        self._ask(video_id)
         async with self._queue_lock:
             await self._insert_next(video_id, wait=2.0)
         self._spawn_cleanup(video_id)
@@ -384,12 +500,13 @@ class PearPlayer:
             self._send_pairs_soon(self._emit)
 
     async def play_now(self, video_id: str, **meta: Any) -> None:
+        self._ask(video_id)
         async with self._queue_lock:
             await self._play_now(video_id)
 
     async def _play_now(self, video_id: str) -> None:
         idx = await self._insert_next(video_id, wait=3.0)
-        before = self._last_video
+        before, again = self._last_video, self._same(video_id, self._raw)
         self._starts = []
         # Jump straight to it. Measured Dec 13 on Pear 3.12.1: POST /next answers 204 and does nothing, so going
         # through "next" first cost a 6 s timeout on every skip. Selecting the queue entry starts it in ~1 s.
@@ -397,7 +514,7 @@ class PearPlayer:
             await self._req("PATCH", "/queue", json={"index": idx})
         else:
             await self._jump_to(video_id)
-        if not await self._wait_for_video(video_id, 8, give_up_on_other=True):
+        if not (again and await self._started_again(video_id)) and not await self._wait_for_video(video_id, 8, give_up_on_other=True):
             log.warning("play_now: %s didn't start; jumping to it again", video_id)
             await self._jump_to(video_id)
             if not await self._wait_for_video(video_id, 5, give_up_on_other=True):
@@ -412,11 +529,29 @@ class PearPlayer:
         await self._req("POST", "/play")
         self._spawn_cleanup(video_id)
 
+    async def _started_again(self, video_id: str) -> bool:
+        """It was on already (perhaps as its video, and nobody knew it was this song), so Pear may not announce it."""
+        for _ in range(20):
+            if self._starts:
+                break
+            await asyncio.sleep(0.1)
+        if self._starts or not self._same(video_id, self._raw):
+            return self._last_video == video_id  # announced after all (or it was skipped, and something else is on)
+        self._last_video, self._due = video_id, None
+        shift = 0.0 if self._raw == video_id else self._pairs[self._raw][video_id]
+        dur = (self._track or {}).get("duration") or 0
+        self._track = {**(self._track or {}), "video_id": video_id, "position": shift + 2.0, "is_playing": True,
+                       "duration": round(dur - self._shift + shift) if dur else 0}
+        self._shift, self._pos_at = shift, time.time()
+        if self._emit:
+            await self._emit({**self.current(), "type": "track"})
+        return True
+
     async def _take_out(self, video_id: str) -> None:
         """Copies of a song that was skipped only get in the way later."""
         try:
             for _ in range(4):
-                ids, sel = queue_video_ids(await self._queue())
+                ids, sel = self._names(await self._queue(), video_id)
                 idx = next((i for i in range(len(ids) - 1, -1, -1) if ids[i] == video_id and i != sel), None)
                 if idx is None:
                     return
@@ -433,7 +568,7 @@ class PearPlayer:
             try:
                 await asyncio.sleep(1.0)
                 async with self._queue_lock:
-                    ids, sel = queue_video_ids(await self._queue())
+                    ids, sel = self._names(await self._queue(), video_id)
                     at = next((i for i in (sel, sel + 1) if ids[i:i + 2] == [video_id, video_id]), None)
                     if sel >= 0 and at is not None:
                         await self._req("DELETE", f"/queue/{at + 1}")
@@ -446,7 +581,8 @@ class PearPlayer:
     async def _jump_to(self, video_id: str) -> None:
         r = await self._req("GET", "/queue")
         q = r.json() if r.status_code == 200 else {}
-        ids, sel = queue_video_ids(q or {})
+        self._learn(q or {})
+        ids, sel = self._names(q or {}, video_id)
         # The nearest copy after the current song, else the nearest before it. Not the first in the queue: one that
         # was skipped long ago would start whatever followed it then.
         spots = [i for i, v in enumerate(ids) if v == video_id]
@@ -457,7 +593,7 @@ class PearPlayer:
     async def next(self) -> None:
         # POST /next is a no-op on Pear 3.12.1: select the entry after the current one instead.
         async with self._queue_lock:
-            ids, sel = queue_video_ids(await self._queue())
+            ids, sel = self._names(await self._queue())
             if 0 <= sel < len(ids) - 1 and ids[sel] == self._last_video:
                 await self._req("PATCH", "/queue", json={"index": sel + 1})
             else:
@@ -473,4 +609,4 @@ class PearPlayer:
         await self._req("POST", "/volume", json={"volume": int(volume)})
 
     async def seek(self, seconds: float) -> None:
-        await self._req("POST", "/seek-to", json={"seconds": float(seconds)})
+        await self._req("POST", "/seek-to", json={"seconds": max(0.0, float(seconds) - self._shift)})
