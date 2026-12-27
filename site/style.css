@@ -1,0 +1,63 @@
+/* The jukebox's own colours and type: web/src/shared/base.css */
+@font-face { font-family: "Young Serif"; src: url(fonts/young-serif-latin-400-normal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Figtree; src: url(fonts/figtree-latin-wght-normal.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+:root {
+  --night: #151b38; --night-deep: #0d1126; --night-2: #212a54; --mist: #edeff8; --haze: #a9b2d3; --line: rgba(237, 239, 248, 0.13);
+  --gold: #f2c14e; --gold-lit: #ffd977; --gold-line: rgba(242, 193, 78, 0.45); --paper: #f6edd6; --paper-hi: #fff8e6; --ink: #1c2140;
+  --print: #a5321f; --print-line: rgba(165, 50, 31, 0.44); --shadow: 0 16px 44px rgba(4, 6, 18, 0.55);
+  --serif: "Young Serif", Georgia, serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--night); color: var(--mist); font: 1.0625rem/1.55 Figtree, system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+.lamps {
+  height: 34px;
+  background:
+    radial-gradient(circle at 50% 10px, var(--paper-hi) 0 3px, var(--gold-lit) 4px, rgba(242, 193, 78, 0.35) 5px, transparent 17px) 50% 0 / 68px 34px repeat-x,
+    linear-gradient(var(--night-deep) 8px, transparent 8px);
+}
+main, footer { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 400; line-height: 1.12; margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(2.5rem, 1.6rem + 4vw, 4.25rem); color: var(--gold); max-width: 13ch; }
+h2 { font-size: clamp(1.625rem, 1.3rem + 1.2vw, 2.125rem); color: var(--gold); margin-bottom: 18px; }
+h3 { font-size: 1.25rem; }
+p { max-width: 64ch; margin: 0 0 14px; }
+a { color: var(--gold); text-decoration-color: var(--gold-line); text-underline-offset: 4px; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+.hero { padding: 48px 0 44px; }
+.lead { font-size: 1.25rem; max-width: 46ch; margin: 18px 0 28px; }
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin: 0; }
+.get span { color: var(--haze); }
+.btn { display: inline-flex; align-items: center; min-height: 56px; padding: 0 28px; border-radius: 8px; background: var(--gold); color: var(--night-deep); font-weight: 700; font-size: 1.125rem; text-decoration: none; transition: transform 110ms ease-out, background-color 200ms; }
+.btn:hover { background: var(--gold-lit); }
+.btn:active { transform: scale(0.97); }
+.shots { position: relative; padding: 0 14% 40px 0; }
+.shots img { display: block; height: auto; border-radius: 8px; box-shadow: var(--shadow); outline: 1px solid var(--line); }
+.shots .tv { width: 100%; }
+.shots .phone { position: absolute; right: 0; bottom: 0; width: 19%; }
+section { padding: 60px 0 0; }
+.strips { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 8px; max-width: 720px; }
+.strips li { padding: 14px 18px; border-radius: 4px; background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 4px var(--paper), inset 0 0 0 5px var(--print-line); }
+.strips b { font-family: var(--serif); font-weight: 400; font-size: 1.125rem; color: var(--print); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; counter-reset: s; }
+.steps li { counter-increment: s; }
+.steps h3::before { content: counter(s) ". "; color: var(--gold); }
+.steps p { margin-top: 8px; }
+.host { display: grid; grid-template-columns: 2fr 3fr; gap: 40px; align-items: center; }
+.host img { width: 100%; height: auto; border-radius: 8px; box-shadow: var(--shadow); outline: 1px solid var(--line); }
+code { font: 0.9375em ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+pre { margin: 0 0 14px; padding: 14px 18px; white-space: pre-wrap; background: var(--night-deep); border-radius: 4px; }
+details { border-top: 1px solid var(--line); }
+details:last-child { border-bottom: 1px solid var(--line); }
+summary { padding: 15px 0; font-weight: 700; cursor: pointer; }
+summary:hover { color: var(--gold-lit); }
+footer { margin-top: 64px; padding-top: 24px; padding-bottom: 48px; color: var(--haze); font-size: 0.9375rem; }
+footer a { display: inline-block; padding: 8px 18px 8px 0; }
+@media (max-width: 760px) {
+  .hero { padding: 28px 0 32px; }
+  .shots { padding: 0 0 46%; }
+  .shots .phone { width: 34%; }
+  .steps, .host { grid-template-columns: 1fr; gap: 24px; }
+  .btn { width: 100%; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { .btn { transition: none; } }

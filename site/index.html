@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Party Jukebox: your guests pick the music</title>
+<meta name="description" content="A free Windows app that turns your TV into a jukebox. Guests scan a code, add songs from their phones and vote on what plays next.">
+<meta name="theme-color" content="#151b38">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta property="og:title" content="Party Jukebox: your guests pick the music">
+<meta property="og:description" content="Guests scan a code, add songs from their phones and vote on what plays next. Free, for Windows.">
+<meta property="og:image" content="https://ndnathanrocks.github.io/Party-Jukebox/img/share.jpg">
+<meta property="og:url" content="https://ndnathanrocks.github.io/Party-Jukebox/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="fonts/young-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="version.js" defer></script>
+</head>
+<body>
+<div class="lamps" aria-hidden="true"></div>
+<main>
+  <header class="hero">
+    <h1>Your guests pick the music</h1>
+    <p class="lead">Party Jukebox turns your TV into a jukebox. Guests scan a code, add songs from their phones and vote on what plays next.</p>
+    <p class="get">
+      <a class="btn" href="https://github.com/NDNathanRocks/Party-Jukebox/releases/latest/download/PartyJukebox-Setup.exe">Download for Windows</a>
+      <span id="version">Free, for Windows 11</span>
+    </p>
+  </header>
+
+  <div class="shots">
+    <img class="tv" src="img/tv.webp" width="1400" height="788" alt="The TV screen: lyrics, the song that's playing, what's up next and a code to scan">
+    <img class="phone" src="img/phone.webp" width="560" height="1212" alt="A guest's phone: the queue, with keys to vote each song up or down">
+  </div>
+
+  <section>
+    <h2>What you need</h2>
+    <ul class="strips">
+      <li><b>A Windows 11 PC</b> connected to your TV or speakers</li>
+      <li><b>YouTube Music Premium</b> on one account, yours. Without it, ads play during the party</li>
+      <li><b>One Wi-Fi network</b> that the PC and your guests are all on</li>
+    </ul>
+    <p>Guests don't need an app or an account. Any phone with a browser will do.</p>
+  </section>
+
+  <section>
+    <h2>Your first party</h2>
+    <ol class="steps">
+      <li><h3>Install it</h3><p>Open the file you downloaded. Windows asks for permission once, so that phones on your Wi-Fi can reach the PC.</p></li>
+      <li><h3>Follow the setup</h3><p>The music plays through Pear Desktop, a free app for YouTube Music. If you don't have it, Party Jukebox gets it for you. After that it opens by itself.</p></li>
+      <li><h3>Put it on the TV</h3><p>Click "Open the TV screen", move it to the TV and double-click. Guests scan the code and start adding songs.</p></li>
+    </ol>
+  </section>
+
+  <section class="host">
+    <div>
+      <h2>You stay in charge</h2>
+      <p>Open the host controls on the PC or your own phone, with your PIN. Skip, pause, set the volume, move songs around, or mute the guest who keeps adding the same one.</p>
+    </div>
+    <img src="img/host.webp" width="1280" height="860" loading="lazy" alt="The host controls: player, queue, TV settings and guests">
+  </section>
+
+  <section>
+    <h2>If Windows shows a warning</h2>
+    <p>Party Jukebox is new and isn't signed with a paid certificate, so Windows may say "Windows protected your PC". If you downloaded it from this page, click <b>More info</b>, then <b>Run anyway</b>.</p>
+    <p>To check the file first, compare it with <code>SHA256SUMS.txt</code> on the <a href="https://github.com/NDNathanRocks/Party-Jukebox/releases/latest">release page</a>. In PowerShell:</p>
+    <pre><code>Get-FileHash .\PartyJukebox-Setup.exe</code></pre>
+    <p>Every release is built by GitHub from the public source code, not on someone's own computer.</p>
+  </section>
+
+  <section class="faq">
+    <h2>Questions</h2>
+    <details><summary>Can guests still see the jukebox after they go home?</summary><p>No. It runs on your PC and only answers phones on your network. Someone who is still in range and knows your Wi-Fi password can join, as with anything else on your Wi-Fi.</p></details>
+    <details><summary>A guest scans the code and nothing opens</summary><p>They're probably on mobile data or on another network. Ask them to join the same Wi-Fi as the PC. "Guest" networks often keep devices apart, so use the main one. A VPN on the phone or the PC can also get in the way.</p></details>
+    <details><summary>Can guests add songs from Spotify?</summary><p>Yes. They can paste a Spotify or YouTube link, or a whole playlist to pick from. The song itself plays from YouTube Music.</p></details>
+    <details><summary>What does it collect?</summary><p>Nothing. There are no accounts and no tracking. Names, songs and settings stay on your PC. To find songs, lyrics and covers it talks to YouTube, Spotify and LRCLIB, and once per start it asks GitHub whether there's a new version, which you can turn off.</p></details>
+    <details><summary>Does it work on a Mac?</summary><p>Not yet. It relies on parts of Windows for the volume and for keeping lyrics in time.</p></details>
+    <details><summary>How do I remove it?</summary><p>In Windows, open Settings, Apps, Installed apps, and uninstall Party Jukebox. Your settings stay in <code>%LOCALAPPDATA%\PartyJukebox</code>; delete that folder to remove them too. Pear Desktop is uninstalled separately.</p></details>
+  </section>
+</main>
+<footer>
+  <p>Party Jukebox is free, open-source software. It is unofficial: it isn't connected to YouTube, Google, Spotify or Pear Desktop, and it can stop working when one of them changes something. Pear Desktop isn't an official YouTube app either.</p>
+  <p><a href="https://github.com/NDNathanRocks/Party-Jukebox">Source code</a> <a href="https://github.com/NDNathanRocks/Party-Jukebox/releases">All versions</a> <a href="https://github.com/NDNathanRocks/Party-Jukebox/issues">Report a problem</a></p>
+</footer>
+</body>
+</html>

@@ -9,3 +9,7 @@ sim/.state
 .playwright-mcp
 .env*
 docs
+dist
+build
+desktop
+site
