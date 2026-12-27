@@ -94,6 +94,7 @@ class Desktop:
             stopped.cancel()
         finally:
             if self.agent:
+                self._stop.set()  # or the next agent would start
                 self.agent.stop()
                 await asyncio.sleep(0.2)  # it says goodbye before the server goes
             for t in list(self._tasks):
@@ -128,7 +129,10 @@ class Desktop:
 
     async def _agent_loop(self) -> None:
         """What start-agent.cmd does for the source version: whatever happens to the agent, there is one."""
-        while True:
+        while not self._stop.is_set():
+            if self.pear["step"] in ("looking", "connect"):
+                await asyncio.sleep(0.3)  # not our player until the host has connected it: it may be playing their music
+                continue
             try:
                 catalog = None
                 if self.catalog != "fake":
@@ -147,7 +151,10 @@ class Desktop:
     async def _look_at_network(self) -> None:
         def look():
             found = net.addresses()
-            return found, net.pick(found, self.store["network"], net.route_ip())
+            route = net.route_ip()
+            if self.here and route not in {a.ip for a in found}:  # the internet is out, or behind a VPN:
+                route = self.here.ip  # no reason to move everyone to another address
+            return found, net.pick(found, self.store["network"], route)
 
         self.networks, here = await asyncio.to_thread(look)
         if here != self.here:

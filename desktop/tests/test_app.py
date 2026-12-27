@@ -90,6 +90,46 @@ async def test_another_wifi_reaches_the_tv(desk, monkeypatch):
     assert desk.state()["join_url"] is None
 
 
+async def test_an_internet_outage_does_not_move_the_party(desk, monkeypatch):
+    import ipaddress
+
+    wifi = net.Address("Wi-Fi", "10.0.1.2", ipaddress.IPv4Network("10.0.1.0/24"))
+    cable = net.Address("Ethernet", "10.0.2.2", ipaddress.IPv4Network("10.0.2.0/24"))
+    monkeypatch.setattr(desktop_app.net, "addresses", lambda: [wifi, cable])
+    for route in ("10.0.2.2", None, "10.99.0.1"):  # normal, no internet, a VPN
+        monkeypatch.setattr(desktop_app.net, "route_ip", lambda r=route: r)
+        await desk._look_at_network()
+        assert desk.here == cable
+
+
+async def test_the_hosts_own_music_is_left_alone_until_they_connect(tmp_path, monkeypatch):
+    step, made = ["connect"], []
+    monkeypatch.setattr(pear, "launch", lambda e: None)
+    monkeypatch.setattr(pear, "other_agent", lambda: False)
+    monkeypatch.setattr(Desktop, "_pear_step", lambda self: step[0])
+    monkeypatch.setattr(desktop_app, "LOOK_EVERY", 0.2)
+    store = Store(tmp_path / "s.json")
+    store.set(port=18700)
+    d = Desktop(store, tmp_path, catalog="fake")
+
+    def player():
+        from jukebox_agent.players.mock import MockPlayer
+
+        made.append(1)
+        return MockPlayer(speed=1.0, seed=1)
+
+    monkeypatch.setattr(d, "_new_player", player)
+    running = asyncio.create_task(d.run())
+    await d.started.wait()
+    await asyncio.sleep(1)
+    assert not made
+    step[0] = "allow"
+    await wait_for(lambda: made, msg="the agent starts")
+    d.stop()
+    await asyncio.wait_for(running, 15)
+    assert len(made) == 1
+
+
 def desktop_app_client(role):
     from app.hub import Client
 
