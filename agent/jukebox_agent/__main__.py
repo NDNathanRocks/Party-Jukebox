@@ -103,8 +103,9 @@ def main() -> None:
 
     if args.player == "pear":
         from .players.pear import PearPlayer
+        from .winvolume import windows_volume
 
-        player = PearPlayer(args.pear_url, state_dir=state)
+        player = PearPlayer(args.pear_url, state_dir=state, mixer=windows_volume())
     else:
         from .players.mock import MockPlayer
 

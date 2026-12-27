@@ -612,6 +612,30 @@ class Conductor:
         self.notify()
         return rep
 
+    SEEK_LEFT = 10.0  # a seek leaves this much of the song: time to hand over the next one (Skip does the rest)
+
+    async def seek(self, seconds: float, video_id: str | None = None) -> float:
+        """Move within the song that's on (``video_id``: the one the host was looking at). Returns where to."""
+        np = self.engine.now_playing
+        if not np or self.empty_since is not None:
+            raise RuleError("nothing_on", "Nothing is playing.")
+        if video_id and np.track.video_id != video_id:
+            raise RuleError("song_changed", "That song already changed.")
+        if np.track.duration:
+            seconds = min(seconds, np.track.duration - self.SEEK_LEFT)
+        seconds = max(0.0, seconds)
+        before, started = self.estimated_position(np), self.clock()
+        if self.ready:  # first: going back must not look like the song starting over
+            self.engine.update_position(seconds)
+        try:
+            await self.player_cmd("seek", seconds=seconds)
+        except RuleError:
+            if self.ready and self.engine.now_playing is np:
+                self.engine.update_position(before + (self.clock() - started if np.is_playing else 0))
+                self.notify()
+            raise
+        return seconds
+
     async def _command(self, action: str, **args: Any) -> dict[str, Any]:
         """A player command someone is waiting for: a failure becomes a message, never a silent shrug."""
         try:

@@ -62,7 +62,8 @@ export async function startParty(...args) {
       context.setDefaultTimeout(8000);
       const page = await context.newPage();
       page.on("pageerror", (e) => problems.push(`${path}: ${e.message}`));
-      page.on("console", (m) => /Content Security Policy|Uncaught/.test(m.text()) && problems.push(`${path}: ${m.text()}`));
+      page.on("console", (m) => /Content Security Policy|Uncaught/.test(m.text()) && !/policy is report-only/.test(m.text()) && // (YouTube trying out a policy inside its own frame; ours is enforced)
+        problems.push(`${path}: ${m.text()}`));
       await page.addInitScript((s) => {
         for (const [k, v] of Object.entries(s)) if (localStorage.getItem(k) === null) localStorage.setItem(k, v);
       }, storage);

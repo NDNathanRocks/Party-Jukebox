@@ -641,6 +641,7 @@ class PartyEngine:
                 "theme": self.rules.theme,
                 "allow_downvotes": self.rules.allow_downvotes,
                 "adds_paused": self.rules.adds_paused,
+                "show_join": self.rules.show_join,
                 "tv_mode": self.rules.tv_mode,
                 "lyrics_size": self.rules.lyrics_size,
                 "lyrics_offset": self.rules.lyrics_offset,

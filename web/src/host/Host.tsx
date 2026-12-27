@@ -6,7 +6,7 @@ import { IconMe, IconNote, IconPause, IconPlay, IconSkip, IconTv } from "../shar
 import { estPosition, useLive } from "../shared/live";
 import { fmtTime, plural } from "../shared/logic";
 import { useFlip } from "../shared/motion";
-import type { PartyState, TrackLite, TvStatus } from "../shared/types";
+import type { NowPlaying, PartyState, TrackLite, TvStatus } from "../shared/types";
 import { Art, Spinner } from "../shared/ui";
 import "./host.css";
 
@@ -101,13 +101,14 @@ function Panel({ token, out }: { token: string; out: (why?: string) => void }) {
               "music",
               <>
                 <Transport st={st} offset={live.offset} call={call} />
-                <HostAdd call={call} />
+                <HostAdd st={st} call={call} />
                 <QueueMod st={st} call={call} />
               </>,
             )}
             {show(
               "tv",
               <>
+                <JoinCode st={st} call={call} />
                 <TvPanel st={st} call={call} />
                 <Announce st={st} call={call} />
                 <TvSettings st={st} call={call} />
@@ -254,15 +255,56 @@ function Card({ title, children, alert }: { title: string; children: ReactNode; 
 
 /* ---------------------------------------------------------------- music */
 
-function Transport({ st, offset, call }: P & { offset: number }) {
+/** Where the song is, and a way to move it: drag, or the arrow keys. */
+function Seek({ np, offset, away, call }: { np: NowPlaying; offset: number; away: boolean; call: Call }) {
   useTick(1000);
+  const [drag, setDrag] = useState<number | null>(null);
+  const sent = useRef(false); // let go of: the slider stays put until the player is there too
+  const pos = drag ?? Math.max(0, Math.min(estPosition(np, offset), np.duration));
+  useEffect(() => {
+    if (sent.current) setDrag(null);
+    sent.current = false;
+  }, [np.position_at]);
+  const go = async () => {
+    if (drag === null || sent.current) return;
+    sent.current = true;
+    if (await call("/api/host/player", { action: "seek", value: drag, video_id: np.video_id })) await new Promise((t) => setTimeout(t, 1500));
+    if (sent.current) setDrag(null); // it didn't work, or nothing more was heard
+    sent.current = false;
+  };
+  return (
+    <div className="h-seek">
+      <input
+        type="range"
+        aria-label="Place in the song"
+        aria-valuetext={`${fmtTime(pos)} of ${fmtTime(np.duration)}`}
+        min={0}
+        max={np.duration}
+        step={1}
+        value={Math.floor(pos)}
+        disabled={away}
+        onChange={(e) => {
+          sent.current = false;
+          setDrag(+e.target.value);
+        }}
+        onPointerUp={go}
+        onPointerCancel={() => setDrag(null)}
+        onKeyUp={go}
+        onBlur={go}
+      />
+      <output className={drag === null ? undefined : "moving"}>{fmtTime(pos)}</output>
+      <span>{fmtTime(np.duration)}</span>
+    </div>
+  );
+}
+
+function Transport({ st, offset, call }: P & { offset: number }) {
   const np = st.now_playing;
   const [drag, setDrag] = useState<number | null>(null);
   const known = st.player.volume ?? null;
   const vol = drag ?? known ?? 70;
   const paused = !np?.is_playing || !!st.player.host_paused;
   const away = !st.player.agent || !st.player.player;
-  const pos = np ? Math.min(estPosition(np, offset), np.duration) : 0;
   const setVolume = async () => {
     if (drag === null) return;
     await call("/api/host/player", { action: "volume", value: drag });
@@ -279,16 +321,14 @@ function Transport({ st, offset, call }: P & { offset: number }) {
               {np.artist} · {np.source === "guest" ? `${np.added_by}'s pick` : np.source === "filler" ? "party playlist" : "played on the PC"}
             </span>
             <span className="h-dim">
-              {fmtTime(pos)} of {fmtTime(np.duration)} · {np.skip_votes} of {np.skip_needed} skip votes
+              {np.skip_votes} of {np.skip_needed} skip votes
             </span>
-          </div>
-          <div className="h-progress" aria-hidden>
-            <i key={np.video_id} style={{ transform: `scaleX(${np.duration ? pos / np.duration : 0})` }} />
           </div>
         </div>
       ) : (
         <p className="h-dim">Nothing playing.</p>
       )}
+      {np && np.duration > 0 && <Seek key={np.video_id} np={np} offset={offset} away={away} call={call} />}
       <div className="h-row h-even">
         <button className="btn" disabled={away} onClick={() => call("/api/host/player", { action: paused ? "play" : "pause" })}>
           {paused ? <IconPlay /> : <IconPause />}
@@ -320,7 +360,7 @@ function Transport({ st, offset, call }: P & { offset: number }) {
   );
 }
 
-function HostAdd({ call }: { call: Call }) {
+function HostAdd({ st, call }: P) {
   const [q, setQ] = useState("");
   const [res, setRes] = useState<TrackLite[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -351,6 +391,19 @@ function HostAdd({ call }: { call: Call }) {
       setQ("");
     }
   };
+  const queued = new Set(st.queue.filter((x) => !x.filler).map((x) => `yt:${x.video_id}`));
+  const row = (t: TrackLite) => {
+    const label = queued.has(t.ref ?? "") ? "In queue" : "Play next";
+    return (
+      <li key={t.ref}>
+        <Art src={t.thumbnail} />
+        <Text title={t.title} sub={[t.artist, t.duration ? fmtTime(t.duration) : ""].filter(Boolean).join(" · ")} />
+        <button className="h-act" disabled={!!busy || label === "In queue"} onClick={() => add(t.ref)} aria-label={`${label}: ${t.title}`}>
+          {busy === t.ref ? <Spinner /> : label}
+        </button>
+      </li>
+    );
+  };
   return (
     <Card title="Play a song next">
       <form onSubmit={search} className="h-row">
@@ -367,18 +420,36 @@ function HostAdd({ call }: { call: Call }) {
       {res && !res.length && <p className="h-dim">No songs found. Check the spelling, or add the artist's name.</p>}
       {!!res?.length && (
         <ul className="h-list">
-          {res.slice(0, 8).map((t) => (
-            <li key={t.ref}>
-              <Art src={t.thumbnail} />
-              <Text title={t.title} sub={t.artist} />
-              <button className="h-act" disabled={!!busy} onClick={() => add(t.ref)} aria-label={`Play ${t.title} next`}>
-                {busy === t.ref ? <Spinner /> : "Play next"}
-              </button>
-            </li>
-          ))}
+          {res.slice(0, 8).map(row)}
         </ul>
       )}
+      {!res && <HostIdeas playlist={st.filler?.name ?? ""} ready={!!st.filler?.count} row={row} />}
     </Card>
+  );
+}
+
+/** Like the guests' suggestions: a few songs from the party playlist. */
+function HostIdeas({ playlist, ready, row }: { playlist: string; ready: boolean; row: (t: TrackLite) => ReactNode }) {
+  const [songs, setSongs] = useState<TrackLite[] | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    const ctl = new AbortController();
+    api<{ results: TrackLite[] }>("/api/host/ideas", { host: true, signal: ctl.signal })
+      .then((d) => setSongs(d.results.slice(0, 4)))
+      .catch(() => !ctl.signal.aborted && setSongs((s) => s ?? [])); // a nicety: there's still the search
+    return () => ctl.abort();
+  }, [round, playlist, ready]);
+  if (songs && !songs.length) return null;
+  return (
+    <>
+      <div className="h-ideas">
+        <h3>Suggestions</h3>
+        <button className="h-link" onClick={() => setRound((n) => n + 1)}>
+          Show others
+        </button>
+      </div>
+      {songs ? <ul className="h-list">{songs.map(row)}</ul> : <i className="strip-skeleton" aria-hidden />}
+    </>
   );
 }
 
@@ -465,6 +536,22 @@ const LYRICS_TEXT: Record<TvStatus["lyrics"], string> = {
   off: "Lyrics off",
   idle: "",
 };
+
+/** Everyone is in: the code can go, and come back for whoever turns up late. */
+function JoinCode({ st, call }: P) {
+  const on = st.rules.show_join !== false;
+  return (
+    <Card title="Join code">
+      <p className="h-dim">{on ? "The TV shows the QR code guests scan to join. Once everyone is in, you can hide it." : "Hidden on the TV. Guests who have joined can still add songs and vote."}</p>
+      <button
+        className="btn ghost h-wide"
+        onClick={() => call("/api/host/rules", { patch: { show_join: !on } }, on ? "The join code is off the TV" : "The join code is on the TV")}
+      >
+        {on ? "Hide the join code" : "Show the join code"}
+      </button>
+    </Card>
+  );
+}
 
 /** What each TV is showing for the current song, and a button to pull it back in step. */
 function TvPanel({ st, call }: P) {
@@ -654,7 +741,7 @@ function Guests({ st, call }: P) {
   const act = (action: string, id: string, ok: string) => call("/api/host/guest", { action, guest_id: id }, ok);
   return (
     <Card title={gs.length ? `Guests (${gs.length})` : "Guests"}>
-      {!gs.length && <p className="h-dim">Nobody has joined yet. Guests scan the code on the TV.</p>}
+      {!gs.length && <p className="h-dim">Nobody has joined yet. {st.rules.show_join !== false ? "Guests scan the code on the TV." : "The join code is hidden: show it under TV."}</p>}
       <ul className="h-list">
         {(all ? gs : gs.slice(0, 8)).map((g) => (
           <li key={g.id}>

@@ -164,6 +164,7 @@ export default function Tv() {
   const showVideo = mode === "video_lyrics" || mode === "video";
   const showLyrics = mode === "video_lyrics" || mode === "lyrics";
   const upNext = (st?.queue ?? []).slice(0, 5);
+  const join = st?.rules.show_join !== false; // the host can put the code away once everyone is in
 
   // Tell the host what this screen is showing (video, lyrics, or why not), on change and every 15 s.
   const curMedia = media && media.video_id === np?.video_id ? media : null;
@@ -216,7 +217,7 @@ export default function Tv() {
       <Lights count={26} chase />
 
       {mode === "info" ? (
-        <InfoMode joinUrl={joinUrl} upNext={upNext} total={st?.queue.length ?? 0} np={np} playing={playing} />
+        <InfoMode joinUrl={join ? joinUrl : null} upNext={upNext} total={st?.queue.length ?? 0} np={np} playing={playing} />
       ) : (
         <>
           {showLyrics && (
@@ -236,13 +237,15 @@ export default function Tv() {
           )}
 
           <aside className="tv-side">
-            <div className={`tv-qr-card${st && !upNext.length ? " big" : ""}`}>
-              <Qr value={joinUrl} className="tv-qr" />
-              <div className="tv-qr-text">
-                <b>{st && !upNext.length ? "Scan to add the next song" : "Scan to add a song"}</b>
-                <span>{joinUrl.replace(/^https?:\/\//, "")}</span>
+            {join && (
+              <div className={`tv-qr-card${st && !upNext.length ? " big" : ""}`}>
+                <Qr value={joinUrl} className="tv-qr" />
+                <div className="tv-qr-text">
+                  <b>{st && !upNext.length ? "Scan to add the next song" : "Scan to add a song"}</b>
+                  <span>{joinUrl.replace(/^https?:\/\//, "")}</span>
+                </div>
               </div>
-            </div>
+            )}
             {upNext.length > 0 && <UpNext items={upNext} total={st?.queue.length ?? 0} />}
           </aside>
 
@@ -455,14 +458,16 @@ function NowPlayingBar({ np, getPos, playing }: { np: NowPlaying | null; getPos:
   );
 }
 
-function InfoMode({ joinUrl, upNext, total, np, playing }: { joinUrl: string; upNext: QueueItem[]; total: number; np: NowPlaying | null; playing: boolean }) {
+function InfoMode({ joinUrl, upNext, total, np, playing }: { joinUrl: string | null; upNext: QueueItem[]; total: number; np: NowPlaying | null; playing: boolean }) {
   return (
-    <div className="tv-info">
-      <div className="tv-info-join">
-        <Qr value={joinUrl} className="tv-info-qr" />
-        <h1>Scan to add a song</h1>
-        <p>{joinUrl.replace(/^https?:\/\//, "")}</p>
-      </div>
+    <div className={`tv-info${joinUrl ? "" : " alone"}`}>
+      {joinUrl && (
+        <div className="tv-info-join">
+          <Qr value={joinUrl} className="tv-info-qr" />
+          <h1>Scan to add a song</h1>
+          <p>{joinUrl.replace(/^https?:\/\//, "")}</p>
+        </div>
+      )}
       <div className="tv-info-queue">
         {np && (
           <div className="tv-info-now">

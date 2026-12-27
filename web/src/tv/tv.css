@@ -446,6 +446,11 @@
   gap: 5vw;
   align-items: center;
 }
+/* the code to join is put away */
+.tv-info.alone {
+  grid-template-columns: min(100%, 56vw);
+  justify-content: center;
+}
 .tv-info-join {
   text-align: center;
 }

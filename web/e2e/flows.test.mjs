@@ -183,7 +183,7 @@ test("the host signs in, runs the music and the TV, and is asked for the PIN aga
 
   await host.getByLabel(/Search for a song/).fill("africa");
   await host.getByRole("button", { name: "Find" }).click();
-  await host.getByRole("button", { name: "Play Africa next" }).click();
+  await host.getByRole("button", { name: "Play next: Africa" }).click();
   await until("Africa to go to the top", async () => (await titles(lee)).slice(0, 2).includes("Africa"));
 
   await host.getByRole("button", { name: "TV", exact: true }).click();
@@ -243,10 +243,12 @@ test("clearing the box wins over an answer still on its way", async () => {
   await nia.getByRole("heading", { name: "Three ways to add music" }).waitFor();
 });
 
+let signedIn; // once for all of them: signing in is limited to a few times a minute
+const hostToken = () => (signedIn ??= party.hostToken());
 const hostPost = async (path, body) => {
   const r = await fetch(party.url + path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await party.hostToken()}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${await hostToken()}` },
     body: JSON.stringify(body),
   });
   assert.equal(r.status, 200, `${path}: ${await r.text()}`);
@@ -278,7 +280,7 @@ test("a drag on the host's volume that the phone takes over goes back to the rea
   const host = await party.open("/host");
   await host.getByLabel("Host PIN").fill("demo");
   await host.getByRole("button", { name: "Unlock" }).click();
-  const slider = host.locator("input[type=range]").first();
+  const slider = host.getByLabel("Volume");
   await until("the player to be there", () => slider.isEnabled());
   const was = await slider.inputValue();
   await slider.evaluate((el) => {
@@ -288,6 +290,61 @@ test("a drag on the host's volume that the phone takes over goes back to the rea
   assert.equal(await slider.inputValue(), "7");
   await slider.dispatchEvent("pointercancel", { bubbles: true });
   await until("the slider to go back", async () => (await slider.inputValue()) === was);
+});
+
+const signIn = async () => party.open("/host", { storage: { "jukebox.host": await hostToken() } });
+const secs = (text) => text.split(":").reduce((n, x) => n * 60 + +x, 0);
+
+test("the host drags the song to another place, and the TV goes along", async () => {
+  const [host, tv] = await Promise.all([signIn(), party.open("/tv", { width: 1920, height: 1080 })]);
+  const seek = host.getByLabel("Place in the song");
+  await until("the player to be there", () => seek.isEnabled());
+  const max = +(await seek.getAttribute("max"));
+  const box = await seek.boundingBox();
+  await host.mouse.move(box.x + 20, box.y + box.height / 2);
+  await host.mouse.down();
+  await host.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+  const at = +(await seek.inputValue());
+  assert.ok(Math.abs(at - max / 2) < max * 0.05, `dragged to ${at} of ${max}`);
+  await host.mouse.up();
+  for (let i = 0; i < 12; i++) {
+    const v = +(await seek.inputValue());
+    assert.ok(v >= at - 1 && v <= at + 6, `the slider went from ${at} to ${v}`); // it never springs back
+    await host.waitForTimeout(200);
+  }
+  await until("the TV to follow", async () => Math.abs(secs(await tv.locator(".tv-np").innerText().then((t) => t.match(/\d+:\d\d/)[0])) - at) < 8);
+});
+
+test("the host gets suggestions too", async () => {
+  const host = await signIn();
+  const first = host.locator(".h-ideas + .h-list li").first();
+  const song = await first.locator("b").innerText();
+  await first.getByRole("button", { name: `Play next: ${song}` }).click();
+  await host.getByText(`"${song}" plays next`).waitFor();
+  await host.getByRole("button", { name: "Show others" }).click();
+  await first.waitFor();
+  const { queue } = await (await fetch(party.url + "/api/state")).json();
+  const id = queue.find((x) => x.title === song)?.id; // it could be one that a later test wants to add
+  if (id) await hostPost("/api/host/queue", { action: "remove", item_id: id }).catch(() => {}); // (lined up already: it stays)
+});
+
+test("the host puts the join code away once everyone is in, and brings it back", async () => {
+  const [host, tv] = await Promise.all([signIn(), party.open("/tv", { width: 1920, height: 1080 })]);
+  await tv.locator(".tv-qr").waitFor();
+  await host.getByRole("button", { name: "TV", exact: true }).click();
+  await host.getByRole("button", { name: "Hide the join code" }).click();
+  await tv.locator(".tv-qr").waitFor({ state: "detached" });
+  await tv.locator(".tv-next").waitFor();
+  await host.getByRole("button", { name: "Party info" }).click();
+  await tv.locator(".tv-info").waitFor();
+  assert.equal(await tv.locator(".tv-info-qr").count(), 0);
+  await tv.reload();
+  await tv.locator(".tv-info").waitFor();
+  assert.equal(await tv.locator(".tv-info-qr").count(), 0);
+  await host.getByRole("button", { name: "Show the join code" }).click();
+  await tv.locator(".tv-info-qr").waitFor();
+  await host.getByRole("button", { name: "Video and lyrics" }).click();
+  await tv.locator(".tv-qr").waitFor();
 });
 
 test("the message about a new song doesn't cover the song, and a removed one can come back", async () => {

@@ -99,6 +99,7 @@ class PinBody(BaseModel):
 class PlayerBody(BaseModel):
     action: str = Field(max_length=20)
     value: float | None = Field(default=None, allow_inf_nan=False)
+    video_id: str | None = Field(default=None, max_length=64)  # seek: the song the host was looking at
 
 
 class RulesBody(BaseModel):
@@ -413,6 +414,14 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         """A few songs from the party playlist, to tap before anything has been typed."""
         gid = guest(request, x_guest_id)
         limit(request, "search", gid)
+        return _ideas()
+
+    @app.get("/api/host/ideas")
+    async def host_ideas(authorization: str | None = Header(default=None)):
+        host(authorization)
+        return _ideas()
+
+    def _ideas() -> dict[str, Any]:
         out: list[dict[str, Any]] = []
         for t in random.sample(E.filler.tracks, min(len(E.filler.tracks), IDEAS * 4)):
             if t.duration and t.duration <= E.rules.max_song_seconds and not E.search_dupe_hint(t.video_id, t.title, t.artist):
@@ -592,6 +601,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
             await party.conductor.player_cmd(a)
         elif a == "volume" and body.value is not None:
             await party.conductor.player_cmd("volume", volume=max(0, min(100, int(body.value))))
+        elif a == "seek" and body.value is not None:
+            await party.conductor.seek(body.value, body.video_id)
         else:
             raise HTTPException(400, {"code": "bad_action", "message": "Unknown action"})
         party.hub.notify()

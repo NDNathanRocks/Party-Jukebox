@@ -114,6 +114,7 @@ class Rules:
     theme: str = ""  # shown to everyone ("80s and 90s"); it never blocks a song
     allow_downvotes: bool = True
     adds_paused: bool = False
+    show_join: bool = True  # the TV's QR code for joining
     tv_mode: str = "video_lyrics"
     lyrics_size: str = "m"  # s | m | l | xl
     # Fine-tuning by eye for delays software can't see (e.g. a Bluetooth speaker or soundbar).
@@ -165,7 +166,7 @@ class Rules:
                 out[k] = int(num(k, v, *ints[k]))
             elif k == "skip_threshold":
                 out[k] = num(k, v, 0.05, 1.0)
-            elif k in ("allow_downvotes", "adds_paused"):
+            elif k in ("allow_downvotes", "adds_paused", "show_join"):
                 if not isinstance(v, bool):
                     raise ValueError(f"{k} must be on or off")
                 out[k] = v

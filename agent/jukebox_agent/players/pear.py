@@ -9,7 +9,7 @@ Endpoints used (from the plugin source, src/plugins/api-server, API v1):
   POST /api/v1/queue {videoId, insertPosition: INSERT_AFTER_CURRENT_VIDEO|INSERT_AT_END}
   PATCH /api/v1/queue {index}                jump to queue index
   POST /api/v1/next | /play | /pause
-  POST /api/v1/volume {volume}               0-100
+  POST /api/v1/volume {volume}               0-100 (accepted but without effect on 3.12.1: see winvolume.py)
   POST /api/v1/seek-to {seconds}
 """
 from __future__ import annotations
@@ -137,9 +137,10 @@ def queue_counterparts(queue: dict[str, Any], limit: int | None = None) -> list[
 class PearPlayer:
     name = "pear"
     RESTART = 8.0  # away longer than this, Pear was restarted (a dropped connection is back in a second or two)
+    LANDING = 5.0  # a seek of ours has landed by then
     JUMP = 1.5  # seconds of disagreement before Pear's whole-second position overrides our clock
 
-    def __init__(self, base_url: str = "http://127.0.0.1:26538", state_dir: Path | None = None):
+    def __init__(self, base_url: str = "http://127.0.0.1:26538", state_dir: Path | None = None, mixer: Any = None):
         self.base = base_url.rstrip("/")
         self.http = httpx.AsyncClient(base_url=self.base, timeout=6.0)
         self.state_dir = state_dir or Path(".")
@@ -150,6 +151,9 @@ class PearPlayer:
         self._pos_at = time.time()
         self._lost_at: float | None = None
         self.vol: int | None = None
+        self.mixer = mixer  # Windows' volume for the app (get, set); None: only Pear's own
+        self._want_vol: int | None = None  # set before Windows had a slider for the app: put right once it does
+        self._sought: tuple[float, float] | None = None  # our own seek: (where to, when), until Pear says it landed
         self.standby = False  # another agent is running this Pear: leave its queue alone
         self._changed = asyncio.Event()
         self._last_video: str | None = None
@@ -242,10 +246,8 @@ class PearPlayer:
         positions on play/pause. So the clock starts at VIDEO_CHANGED and Pear's numbers only move it when
         they disagree by more than JUMP seconds (a real seek or a stall), never for rounding noise.
         """
-        t, vol, now = m.get("type"), m.get("volume"), time.time()
-        if isinstance(vol, (int, float)) and int(vol) != self.vol:
-            self.vol = int(vol)
-            await emit({"type": "volume", "volume": self.vol})
+        t, now = m.get("type"), time.time()
+        await self._hear_volume(m.get("volume"), emit)
         if t == "PLAYER_INFO" and not m.get("song"):
             self._track = self._last_video = self._raw = None  # just started, nothing loaded
             await emit({"type": "empty"})
@@ -257,6 +259,7 @@ class PearPlayer:
             else:
                 tr["video_id"] = self._last_video
             self._raw = raw
+            self._sought = None
             if tr["duration"]:
                 tr["duration"] = round(tr["duration"] + self._shift)
             tr["position"] += self._shift
@@ -290,7 +293,12 @@ class PearPlayer:
             playing = bool(m.get("isPlaying")) if t == "PLAYER_STATE_CHANGED" else self._track.get("is_playing", True)
             reported = m.get("position")
             pos, jumped = own, False
-            if isinstance(reported, (int, float)) and reported > 0:
+            if self._sought and time.time() - self._sought[1] < self.LANDING:
+                # Our own seek is under way: we know where to better than Pear's clock, which may be the last song's.
+                if t == "POSITION_CHANGED":  # there: the song goes on from this moment
+                    pos, jumped = self._sought[0], True
+                    self._sought = None
+            elif isinstance(reported, (int, float)) and reported > 0:
                 guess = float(reported) + 0.5 + self._shift  # Pear floors to whole seconds
                 # Pausing or resuming can't move a song forward (a real seek comes as POSITION_CHANGED). After a song
                 # that followed another by itself, Pear gives the old song's clock, still running on.
@@ -301,6 +309,16 @@ class PearPlayer:
             self._track["is_playing"] = playing
             self._pos_at = time.time()
             await emit({"type": "position", "position": pos, "is_playing": playing, "seeked": jumped})
+
+    async def _hear_volume(self, pears: Any, emit: Emit) -> None:
+        vol = pears
+        if self.mixer:
+            if self._want_vol is not None and self.mixer.set(self._want_vol):
+                self._want_vol = None
+            vol = self.mixer.get() if self._want_vol is None else self._want_vol
+        if isinstance(vol, (int, float)) and int(vol) != self.vol:
+            self.vol = int(vol)
+            await emit({"type": "volume", "volume": self.vol})
 
     # ------------------------------------------------------------ one song, two ids
     def _ask(self, video_id: str) -> None:
@@ -396,6 +414,8 @@ class PearPlayer:
 
         async def go() -> None:
             await asyncio.sleep(delay)
+            if self.mixer:  # the first song has made its first sound by now
+                await self._hear_volume(None, emit)
             try:
                 q = await self._queue(max_age=5)
                 pairs = queue_counterparts(q, limit=80)
@@ -609,7 +629,22 @@ class PearPlayer:
         await self._req("POST", "/pause")
 
     async def volume(self, volume: int) -> None:
-        await self._req("POST", "/volume", json={"volume": int(volume)})
+        if not self.mixer:
+            await self._req("POST", "/volume", json={"volume": int(volume)})
+            return
+        self._want_vol = None if self.mixer.set(int(volume)) else int(volume)
+        self.vol = int(volume)
 
     async def seek(self, seconds: float) -> None:
-        await self._req("POST", "/seek-to", json={"seconds": max(0.0, float(seconds) - self._shift)})
+        there = max(0.0, float(seconds) - self._shift)
+        self._sought = (there + self._shift, time.time())  # first: Pear may say it landed before it answers us
+        try:
+            await self._req("POST", "/seek-to", json={"seconds": there})
+        except Exception:
+            self._sought = None
+            raise
+        if self._sought and self._track:
+            self._track["position"], self._pos_at = self._sought[0], time.time()
+            if self._emit:
+                await self._emit({"type": "position", "position": self._sought[0],
+                                  "is_playing": bool(self._track.get("is_playing")), "seeked": True})

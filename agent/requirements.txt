@@ -2,3 +2,4 @@
 websockets==17.4
 httpx==0.29.0
 ytmusicapi==1.12.5
+pycaw==20260927; sys_platform == "win32"

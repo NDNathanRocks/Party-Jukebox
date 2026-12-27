@@ -22,7 +22,7 @@ Only one agent is connected at a time. A newer one replaces the older, whose soc
 
 | type | fields | meaning |
 |---|---|---|
-| `cmd` | `id`, `action`, `args` | `queue_next` / `play_now` (`video_id`, `title`, `artist`, `duration`), `next`, `play`, `pause`, `volume` (`volume`). The agent also knows `seek` (`seconds`), which the server doesn't use |
+| `cmd` | `id`, `action`, `args` | `queue_next` / `play_now` (`video_id`, `title`, `artist`, `duration`), `next`, `play`, `pause`, `volume` (`volume`), `seek` (`seconds`) |
 | `snapshot` | `data` | full party state, sent within a quarter second of a change (3 s for votes); the agent saves it to `%LOCALAPPDATA%\PartyJukebox\agent-state\snapshot.json`. `filler` may be `{"same": true, "index": n}`, meaning "keep the playlist you have, at index n" |
 | `next_hint` | `track` or null, `tracks` (the next dozen, in order) | what should play if the agent has to decide alone (cloud unreachable). Agents before 1.1 only read `track` |
 | `rpc` | `id`, `method`, `args` | catalogue fallback: `search_songs`, `search_videos`, `get_video`, `get_playlist` |

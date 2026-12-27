@@ -86,7 +86,7 @@ export interface PlayerStatus {
   paused?: boolean;
   last_error?: string;
   online?: boolean;
-  /** what the host last set, or null */
+  /** as it is on the party PC, or null */
   volume?: number | null;
 }
 
@@ -101,6 +101,8 @@ export interface PartyState {
     theme: string;
     allow_downvotes: boolean;
     adds_paused: boolean;
+    /** the TV shows the code to join */
+    show_join?: boolean;
     tv_mode: "video_lyrics" | "lyrics" | "video" | "info";
     lyrics_size: "s" | "m" | "l" | "xl";
     lyrics_offset: number;
