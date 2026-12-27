@@ -209,3 +209,59 @@ def test_pears_queue_is_trimmed_from_the_played_end_only():
     assert left[0] == "v8" and "v40" in left and left[-1] == "v49"
     calls, _ = asyncio.run(go(sel_id_matches=False))
     assert calls == []  # "selected" disagrees with what's playing: leave it alone
+
+
+class Windows:
+    """Windows' record of what's playing."""
+
+    def __init__(self, position, length, playing=True):
+        from jukebox_agent.winclock import Reading
+
+        self.now = Reading(position, length, playing)
+
+    def read(self):
+        return self.now
+
+
+def test_the_clock_starts_where_the_song_really_is():
+    """CHANEL, Dec 27: it had been playing for 1.3 s when Pear, done fetching the cover, said it began."""
+    async def go(win):
+        out = []
+
+        async def emit(m):
+            out.append(m)
+
+        p = PearPlayer(state_dir=ROOT / "sim" / ".state-test", clock=win)
+        p._send_pairs_soon = lambda emit, delay=1.5: None
+        p.connected = True
+        await p._on_message({"type": "VIDEO_CHANGED", "song": SONG, "position": 0}, emit)
+        first = p.current()["position"]
+        return p, out, emit, first
+
+    async def checks():
+        win = Windows(1.3, 220.4)
+        p, out, emit, first = await go(win)
+        assert abs(first - 1.3) < 0.1
+        win.now = win.now._replace(position=1.45)
+        await p._check_clock(emit)
+        assert len(out) == 1  # close enough: nothing to say
+        p._pos_at -= 10  # it stalled for two seconds
+        win.now = win.now._replace(position=9.3)
+        await p._check_clock(emit)
+        assert abs(p.current()["position"] - 9.3) < 0.1 and out[-1]["seeked"]
+        win.now = win.now._replace(position=150)  # Windows is still on about something else
+        await p._check_clock(emit)
+        assert abs(p.current()["position"] - 9.3) < 0.1
+        # Dragged in Pear, which counts on from the last song: where Windows says it went
+        await p._on_message({"type": "POSITION_CHANGED", "position": 366}, emit)
+        await p._check_clock(emit)
+        assert abs(p.current()["position"] - 150) < 0.1 and out[-1]["seeked"]
+        # A seek of our own isn't undone by what Windows said before it
+        p._sought = (30, time.time())
+        p._track["position"], p._pos_at = 30, time.time()
+        await p._check_clock(emit)
+        assert abs(p.current()["position"] - 30) < 0.1
+        for other in (Windows(3, 290), Windows(3, 220, playing=False)):  # the song before, or not in step yet
+            assert (await go(other))[3] < 0.1
+
+    asyncio.run(checks())
