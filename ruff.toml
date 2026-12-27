@@ -11,6 +11,7 @@ ignore = [
   "ASYNC109", "ASYNC240", "ASYNC110",  # timeouts as arguments, tiny file reads, simple polling loops
 ]
 [lint.per-file-ignores]
+"desktop/tests/*" = ["S", "ASYNC", "B", "SIM"]
 "server/tests/*" = ["S", "ASYNC", "B", "SIM", "E702", "E741"]  # compact one-line set-ups read fine
 "sim/*" = ["S", "ASYNC", "SIM"]
 "server/tools/*" = ["S", "E402"]

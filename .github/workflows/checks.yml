@@ -1,0 +1,39 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  python:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: "*/requirements*.txt" }
+      - run: pip install -r desktop/requirements.txt -r server/requirements-dev.txt
+      - run: ruff check .
+      - run: python -m pytest -q -n 4
+        working-directory: server
+      - run: python -m pytest -q
+        working-directory: desktop
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: "*/requirements*.txt" }
+      - run: pip install -r server/requirements.txt -r agent/requirements.txt psutil
+      - run: npm ci --no-audit --no-fund && npm run lint && npm test && npm run build && npm run e2e
+        working-directory: web

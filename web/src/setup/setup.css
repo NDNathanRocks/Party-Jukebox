@@ -1,0 +1,175 @@
+/* The Windows app's window. The same cabinet as the host page. */
+.s-app {
+  max-width: 880px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 56px var(--s-5) var(--s-6);
+}
+.s-app > .lights {
+  --gh: 32px;
+}
+.s-head {
+  margin-bottom: var(--s-5);
+}
+.s-head h1 {
+  font: 400 var(--t-2xl) / 1.1 var(--serif);
+  color: var(--gold);
+}
+.s-head p {
+  color: var(--haze);
+}
+.s-link {
+  min-height: 44px;
+  padding: 0 var(--s-2);
+  font-weight: 700;
+  color: var(--gold);
+  text-decoration: underline;
+  text-decoration-color: var(--gold-line);
+  text-underline-offset: 4px;
+}
+.s-dim {
+  color: var(--haze);
+  font-size: var(--t-sm);
+}
+.s-err {
+  color: var(--blush);
+}
+.s-note {
+  margin-bottom: var(--s-3);
+  padding: 10px 14px;
+  border-radius: var(--r-xs);
+  background: var(--gold-soft);
+}
+.s-note.bad {
+  background: var(--red-soft);
+}
+.s-row,
+.s-busy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+/* ---------- getting set up ---------- */
+.s-steps {
+  display: grid;
+  gap: var(--s-2);
+}
+.s-steps li {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: var(--s-4);
+  padding: var(--s-4);
+  border-radius: var(--r-sm);
+  color: var(--haze);
+}
+.s-steps li.on {
+  background: var(--night-2);
+  color: var(--mist);
+}
+.s-steps li > i {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+.s-steps li.on > i {
+  border-color: var(--gold);
+}
+.s-steps li.done > i {
+  border-color: var(--live);
+  background: var(--live);
+  color: var(--night-deep);
+}
+.s-steps li > i svg {
+  width: 18px;
+  height: 18px;
+}
+.s-steps h2 {
+  font: 400 var(--t-lg) / 28px var(--serif);
+}
+.s-steps li > div {
+  display: grid;
+  gap: var(--s-3);
+  justify-items: start;
+}
+.s-steps p {
+  max-width: 60ch;
+}
+
+/* ---------- ready ---------- */
+.s-home {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  gap: var(--s-6);
+}
+.s-qr svg {
+  display: block;
+  width: 100%;
+  border-radius: var(--r-xs);
+}
+.s-url {
+  margin: var(--s-3) 0 var(--s-1);
+  font-size: var(--t-lg);
+  font-weight: 700;
+  color: var(--gold);
+  user-select: text;
+}
+.s-side {
+  display: grid;
+  align-content: start;
+  gap: var(--s-3);
+}
+.s-side > .s-note {
+  margin: 0;
+}
+.s-pin {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.s-pin b {
+  font-size: var(--t-xl);
+  letter-spacing: 0.06em;
+  user-select: text;
+}
+.s-side form .field {
+  flex: 1;
+}
+.s-more summary {
+  min-height: 44px;
+  line-height: 44px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.s-more[open] {
+  display: grid;
+}
+.s-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 44px;
+  cursor: pointer;
+}
+.s-switch input {
+  width: 20px;
+  height: 20px;
+}
+.s-pick {
+  display: grid;
+  gap: var(--s-1);
+  margin-bottom: var(--s-2);
+}
+@media (max-width: 660px) {
+  .s-home {
+    grid-template-columns: 1fr;
+    gap: var(--s-5);
+  }
+  .s-join {
+    max-width: 280px;
+  }
+}

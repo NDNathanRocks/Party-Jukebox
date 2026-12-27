@@ -179,3 +179,12 @@ and every skip pressed Pear's own "next", which just moved autoplay along.
 - **No Christmas.** Midnight blue instead of evergreen, marquee lamps instead of string lights. The old default playlist,
   "Christmas Hits", is ignored when it comes from the old settings or an old backup, because nobody chose it there. A
   host can still pick it on `/host`, and then it stays.
+
+## A Windows app for everyone (added Dec 27)
+
+- **On the host's PC, on their Wi-Fi only.** No accounts to make, and guests can't look in after they leave. So there is deliberately no tunnel and no "join from anywhere" switch. The price: plain http, so no one-tap paste and no Android share target.
+- **Guarded twice.** The app answers only this PC and its own subnet, and refuses other Host and Origin headers. The firewall rule allows `LocalSubnet` on every profile, because Windows 11 labels most home Wi-Fi "Public".
+- **The TV opens on `localhost`, never `127.0.0.1`.** YouTube refuses to play many official videos on a page whose address is a number (error 150). A TV with its own browser has to use the number, so it shows album art more often.
+- **Pear's settings.** Its API plugin is off by default and, once on, listens on every network. "Connect" turns it on for this PC only, with Pear closed (it writes its settings when it quits) and a backup beside them. Settings we don't recognise are never written to.
+- **Pear's tokens expire when it restarts,** because it makes a new signing key each time unless one is saved. It accepts the connection first and turns the token away after (close code 1008), so the agent now asks for a new token when it sees that.
+- **Updates are announced, not installed:** the program isn't signed yet.

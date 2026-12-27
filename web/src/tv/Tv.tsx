@@ -87,6 +87,10 @@ export default function Tv() {
     api<{ public_url: string }>("/api/config").then((c) => c.public_url && setJoinUrl(c.public_url)).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (st?.join_url) setJoinUrl(st.join_url);
+  }, [st?.join_url]);
+
   // keep the TV awake and the cursor out of the way
   useEffect(() => {
     let lock: any = null;

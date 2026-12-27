@@ -114,6 +114,8 @@ export interface PartyState {
   announcement: string;
   /** the server has just restarted and is waiting for the party's backup */
   restoring?: boolean;
+  /** TV and host: where guests join, when the server knows */
+  join_url?: string;
   filler_name: string;
   recent?: RecentSong[];
   player: PlayerStatus;

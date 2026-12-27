@@ -1,0 +1,14 @@
+name: Something doesn't work
+description: Tell us what happened
+body:
+  - type: textarea
+    attributes: { label: "What happened, and what did you expect?", description: "Please leave out your PIN and anything private." }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Version, description: "In the Party Jukebox window, under Settings", placeholder: 1.0.0 }
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: Log
+      description: "Optional. The last lines of %LOCALAPPDATA%\\PartyJukebox\\desktop\\jukebox.log. It can contain song names and your network's name."
+      render: text

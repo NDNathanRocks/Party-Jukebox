@@ -138,9 +138,11 @@ class PearPlayer:
     name = "pear"
     RESTART = 8.0  # away longer than this, Pear was restarted (a dropped connection is back in a second or two)
     LANDING = 5.0  # a seek of ours has landed by then
+    DRIFT = 0.15  # seconds off Windows' clock before ours is put right
+    ASTRAY = 15.0  # further off than this, Windows is talking about another song (unless someone moved this one)
     JUMP = 1.5  # seconds of disagreement before Pear's whole-second position overrides our clock
 
-    def __init__(self, base_url: str = "http://127.0.0.1:26538", state_dir: Path | None = None, mixer: Any = None):
+    def __init__(self, base_url: str = "http://127.0.0.1:26538", state_dir: Path | None = None, mixer: Any = None, clock: Any = None):
         self.base = base_url.rstrip("/")
         self.http = httpx.AsyncClient(base_url=self.base, timeout=6.0)
         self.state_dir = state_dir or Path(".")
@@ -152,6 +154,9 @@ class PearPlayer:
         self._lost_at: float | None = None
         self.vol: int | None = None
         self.mixer = mixer  # Windows' volume for the app (get, set); None: only Pear's own
+        self.clock = clock  # Windows' word on where the song is (open, read); None: only Pear's
+        self._length = 0  # of what is really on, as Pear gives it
+        self._moved_at = 0.0  # someone moved the song in Pear itself
         self._want_vol: int | None = None  # set before Windows had a slider for the app: put right once it does
         self._sought: tuple[float, float] | None = None  # our own seek: (where to, when), until Pear says it landed
         self.standby = False  # another agent is running this Pear: leave its queue alone
@@ -208,6 +213,14 @@ class PearPlayer:
         return t
 
     async def run(self, emit: Emit) -> None:
+        follow = asyncio.create_task(self._follow_clock(emit)) if self.clock else None
+        try:
+            await self._listen(emit)
+        finally:
+            if follow:
+                follow.cancel()
+
+    async def _listen(self, emit: Emit) -> None:
         backoff = 1.0
         while True:
             try:
@@ -225,6 +238,12 @@ class PearPlayer:
             except websockets.InvalidStatus as e:
                 log.warning("Pear rejected websocket (%s); re-authenticating", e)
                 self.token = None
+            except websockets.ConnectionClosed as e:
+                if e.rcvd and e.rcvd.code == 1008:  # it lets us in first and looks at the token after
+                    log.warning("Pear doesn't accept our token any more; asking for a new one")
+                    self.token = None
+                else:
+                    log.warning("lost the connection to Pear (%s)", e)
             except (TimeoutError, OSError, httpx.HTTPError, websockets.WebSocketException, PlayerError) as e:
                 if self.connected or backoff <= 1:
                     log.warning("Pear not reachable (%s). Is Pear running with the API Server plugin on?", e)
@@ -258,7 +277,7 @@ class PearPlayer:
                 tr["video_id"], self._shift = await self._asked_as(raw)
             else:
                 tr["video_id"] = self._last_video
-            self._raw = raw
+            self._raw, self._length = raw, tr["duration"]
             self._sought = None
             if tr["duration"]:
                 tr["duration"] = round(tr["duration"] + self._shift)
@@ -278,6 +297,9 @@ class PearPlayer:
             if t == "VIDEO_CHANGED":
                 tr["is_playing"] = True
                 tr["position"] = self._shift
+                really = self._read_clock(True)
+                if really is not None and abs(really - self._shift) < self.ASTRAY:
+                    tr["position"] = really  # it began a while before we were told
             self._track, self._pos_at = tr, now
             self._last_video = tr["video_id"]
             if self._due == tr["video_id"]:
@@ -298,6 +320,8 @@ class PearPlayer:
                 if t == "POSITION_CHANGED":  # there: the song goes on from this moment
                     pos, jumped = self._sought[0], True
                     self._sought = None
+            elif t == "POSITION_CHANGED" and self._read_clock(playing) is not None:
+                self._moved_at = time.time()  # moved in Pear: Windows says where to (see _follow_clock)
             elif isinstance(reported, (int, float)) and reported > 0:
                 guess = float(reported) + 0.5 + self._shift  # Pear floors to whole seconds
                 # Pausing or resuming can't move a song forward (a real seek comes as POSITION_CHANGED). After a song
@@ -309,6 +333,36 @@ class PearPlayer:
             self._track["is_playing"] = playing
             self._pos_at = time.time()
             await emit({"type": "position", "position": pos, "is_playing": playing, "seeked": jumped})
+
+    def _read_clock(self, playing: bool) -> float | None:
+        """Seconds into the song according to Windows, if it's talking about the song we think is on."""
+        r = self.clock.read() if self.clock else None
+        if not r or r.playing != playing or not self._length or abs(r.length - self._length) > 2.5:
+            return None
+        return r.position + self._shift
+
+    async def _follow_clock(self, emit: Emit) -> None:
+        """Put our clock right whenever it's off: Pear told us late, the song stalled, or someone moved it."""
+        await self.clock.open()
+        while True:
+            await asyncio.sleep(0.5)
+            try:
+                await self._check_clock(emit)
+            except Exception as e:  # noqa: BLE001 - next time, then
+                log.debug("clock check failed: %r", e)
+
+    async def _check_clock(self, emit: Emit) -> None:
+        if not self.connected or not self._track or (self._sought and time.time() - self._sought[1] < self.LANDING):
+            return
+        playing = bool(self._track.get("is_playing"))
+        really = self._read_clock(playing)
+        if really is None:
+            return
+        off = abs(really - self.current()["position"])
+        if off < self.DRIFT or (off > self.ASTRAY and time.time() - self._moved_at > 3):
+            return
+        self._track["position"], self._pos_at = really, time.time()
+        await emit({"type": "position", "position": really, "is_playing": playing, "seeked": off > self.JUMP})
 
     async def _hear_volume(self, pears: Any, emit: Emit) -> None:
         vol = pears

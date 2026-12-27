@@ -75,7 +75,7 @@ async def test_suggestions_are_for_the_host_too(rig):
         assert (await c.get("/api/host/ideas")).status_code == 401
         assert (await c.get("/api/host/ideas", headers=h)).json() == {"results": []}  # no party playlist yet
         await c.post("/api/host/filler", json={"url": "https://open.spotify.com/playlist/37i9dQZF1DX0Yxoavh5qJV"}, headers=h)
-        await wait_for(lambda: rig.party.engine.filler.tracks, msg="the party playlist")
+        await wait_for(lambda: len(rig.party.engine.filler.tracks) > 3, msg="the party playlist")  # one of them starts playing
         ideas = (await c.get("/api/host/ideas", headers=h)).json()["results"]
         assert ideas and (await c.post("/api/host/add", json={"ref": ideas[0]["ref"]}, headers=h)).json()["ok"]
 
