@@ -130,7 +130,7 @@ async def test_the_clock_runs_in_the_songs_time(tmp_path):
     cur = p.current()
     assert -OFFSET - 0.1 <= cur["position"] < 0
     assert abs((cur["duration"] - cur["position"]) - 203) < 1.6  # what's left is what's left of the video
-    await p._on_message({"type": "PLAYER_STATE_CHANGED", "isPlaying": True, "position": 60}, pear.emit)
+    await p._on_message({"type": "POSITION_CHANGED", "position": 60}, pear.emit)
     assert abs(told[-1]["position"] - (60.5 - OFFSET)) < 0.1
 
 

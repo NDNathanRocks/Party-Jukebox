@@ -58,6 +58,24 @@ def test_whole_second_rounding_does_not_move_the_clock_but_a_seek_does():
     assert out2[-1]["seeked"] is True and abs(out2[-1]["position"] - 90.5) < 0.01
 
 
+def test_a_pause_never_moves_the_song_forward():
+    # As Pear 3.12.1 sent it: "September" ran out at 216 s, the next song followed by itself, and at 7 s in,
+    # pause and play both came with the old song's clock still running on.
+    p, out = run_player([
+        ({"type": "VIDEO_CHANGED", "song": SONG, "position": 0}, 0),
+        ({"type": "PLAYER_STATE_CHANGED", "isPlaying": False, "position": 223}, 6.7),
+        ({"type": "PLAYER_STATE_CHANGED", "isPlaying": True, "position": 223}, 0),
+    ])
+    assert [m["is_playing"] for m in out[1:]] == [False, True]
+    assert all(m["seeked"] is False and abs(m["position"] - 6.7) < 0.2 for m in out[1:])
+    # After a stall the song is behind our clock: that is still believed.
+    _, out = run_player([
+        ({"type": "VIDEO_CHANGED", "song": SONG, "position": 0}, 0),
+        ({"type": "PLAYER_STATE_CHANGED", "isPlaying": True, "position": 12}, 20),
+    ])
+    assert out[-1]["seeked"] is True and abs(out[-1]["position"] - 12.5) < 0.01
+
+
 def test_offsets_clamped_to_quarter_seconds():
     r = Rules()
     r.update({"lyrics_offset": 0.6, "video_offset": -9})

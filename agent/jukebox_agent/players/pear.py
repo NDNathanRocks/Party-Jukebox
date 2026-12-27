@@ -292,7 +292,10 @@ class PearPlayer:
             pos, jumped = own, False
             if isinstance(reported, (int, float)) and reported > 0:
                 guess = float(reported) + 0.5 + self._shift  # Pear floors to whole seconds
-                if abs(guess - own) > self.JUMP:
+                # Pausing or resuming can't move a song forward (a real seek comes as POSITION_CHANGED). After a song
+                # that followed another by itself, Pear gives the old song's clock, still running on.
+                ahead = t == "PLAYER_STATE_CHANGED" and guess > own
+                if abs(guess - own) > self.JUMP and not ahead:
                     pos, jumped = guess, True
             self._track["position"] = pos
             self._track["is_playing"] = playing
