@@ -27,7 +27,7 @@ import websockets
 from .players.base import Player, PlayerError
 
 log = logging.getLogger("agent")
-VERSION = "1.2.0"
+VERSION = "1.0.0"
 REPLACED = 4000  # the server's close code when a newer agent connects
 
 

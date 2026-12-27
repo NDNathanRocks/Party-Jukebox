@@ -8,11 +8,13 @@ import { session } from "./shared/store";
 const Guest = lazy(() => import("./guest/Guest"));
 const Tv = lazy(() => import("./tv/Tv"));
 const Host = lazy(() => import("./host/Host"));
+const Setup = lazy(() => import("./setup/Setup"));
 
 function route() {
   const p = location.pathname.replace(/\/+$/, "");
   if (p === "/tv") return <Tv />;
   if (p === "/host") return <Host />;
+  if (p === "/setup") return <Setup />; // the Windows app's own window
   if (p === "/share") {
     // Android share target: stash the shared text and open the guest app on "Add".
     const q = new URLSearchParams(location.search);
@@ -58,7 +60,7 @@ class Boundary extends Component<{ children: ReactNode }, { broken: boolean }> {
   }
 }
 
-if ("serviceWorker" in navigator && location.pathname !== "/tv") {
+if ("serviceWorker" in navigator && !["/tv", "/setup"].includes(location.pathname)) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
 

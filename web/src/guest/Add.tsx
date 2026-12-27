@@ -7,6 +7,9 @@ import type { PartyState, TrackLite } from "../shared/types";
 import { Art, Spinner, StripSkeletons } from "../shared/ui";
 import type { Say } from "./Guest";
 
+/** Browsers only let https pages read the clipboard: not a jukebox run from a PC at home. */
+const CAN_PASTE = !!navigator.clipboard;
+
 type Found =
   | { kind: "results"; results: TrackLite[] }
   | { kind: "track"; track: TrackLite }
@@ -171,9 +174,11 @@ export function AddView({ st, connected, say, onErr, onAdded, kept }: Props) {
             <IconClose />
           </button>
         ) : (
-          <button type="button" className="btn ghost" onClick={paste}>
-            Paste link
-          </button>
+          CAN_PASTE && (
+            <button type="button" className="btn ghost" onClick={paste}>
+              Paste link
+            </button>
+          )
         )}
       </form>
 
@@ -274,11 +279,11 @@ function AddHelp() {
         <dt>Search</dt>
         <dd>Type a song or an artist.</dd>
         <dt>Paste a link</dt>
-        <dd>In Spotify or YouTube, tap Share, then Copy link. Come back and tap Paste link.</dd>
+        <dd>In Spotify or YouTube, tap Share, then Copy link. Come back and {CAN_PASTE ? "tap Paste link" : "long-press the box to paste it"}.</dd>
         <dt>Bring a playlist</dt>
         <dd>Paste a playlist link and pick songs from it.</dd>
       </dl>
-      {/android/i.test(navigator.userAgent) && <p className="g-hint">Add this page to your home screen to share straight from the Spotify or YouTube app.</p>}
+      {window.isSecureContext && /android/i.test(navigator.userAgent) && <p className="g-hint">Add this page to your home screen to share straight from the Spotify or YouTube app.</p>}
     </div>
   );
 }

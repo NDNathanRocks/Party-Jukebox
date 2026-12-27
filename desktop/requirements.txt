@@ -1,0 +1,5 @@
+# What the Windows app adds to the server and the agent.
+-r ../server/requirements.txt
+-r ../agent/requirements.txt
+pywebview==6.2.1
+psutil==7.2.2

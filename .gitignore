@@ -13,3 +13,5 @@ agent/state/
 .playwright-mcp/
 sim/.state/
 agent/agent.env
+dist/
+build/
