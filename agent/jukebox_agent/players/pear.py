@@ -238,6 +238,12 @@ class PearPlayer:
             except websockets.InvalidStatus as e:
                 log.warning("Pear rejected websocket (%s); re-authenticating", e)
                 self.token = None
+            except websockets.ConnectionClosed as e:
+                if e.rcvd and e.rcvd.code == 1008:  # it lets us in first and looks at the token after
+                    log.warning("Pear doesn't accept our token any more; asking for a new one")
+                    self.token = None
+                else:
+                    log.warning("lost the connection to Pear (%s)", e)
             except (TimeoutError, OSError, httpx.HTTPError, websockets.WebSocketException, PlayerError) as e:
                 if self.connected or backoff <= 1:
                     log.warning("Pear not reachable (%s). Is Pear running with the API Server plugin on?", e)

@@ -281,6 +281,7 @@ class Party:
         st["restoring"] = self.restoring
         st["player"] = self.conductor.status()
         st["media"] = self.conductor.current_media()
+        st["join_url"] = self.cfg.public_url  # it can change during the party (the Windows app, on another Wi-Fi)
         if c.role == "host":
             st["rules_full"] = e.rules.to_dict()
             st["pin_is_published"] = self.cfg.pin_is_published
@@ -771,7 +772,8 @@ def create_app(cfg: Settings | None = None, catalog=None, spotify=None, lyrics=N
         try:
             hello = await asyncio.wait_for(ws.receive_json(), timeout=10)
         except Exception:  # noqa: BLE001
-            await ws.close(code=4400)
+            with contextlib.suppress(Exception):  # it may have left already
+                await ws.close(code=4400)
             return
         if not isinstance(hello, dict) or hello.get("type") != "hello":
             await ws.close(code=4400)
