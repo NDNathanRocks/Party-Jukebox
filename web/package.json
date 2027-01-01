@@ -12,8 +12,8 @@
     "e2e": "node --test --test-concurrency=2 e2e/*.test.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/figtree": "^5.3.1",
-    "@fontsource/young-serif": "^5.3.1",
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource/young-serif": "^6.0.1",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -24,7 +24,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "axe-core": "^4.14.1",
-    "oxlint": "^1.99.0",
+    "oxlint": "^1.100.0",
     "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
